@@ -1,0 +1,759 @@
+const $ = (id) => document.getElementById(id),
+  body = document.body,
+  audio = document.querySelector("audio"),
+  panel = document.querySelector("dialog"),
+  art = $("art"),
+  seek = $("seek"),
+  vol = $("volume");
+function icon(el, name) {
+  const solid = {
+    play: '<path d="M6 4Q6 2 8 3L21 11Q22.5 12 21 13L8 21Q6 22 6 20Z"/>',
+    pause:
+      '<rect x="5" y="3" width="5" height="18" rx="1.3"/><rect x="14" y="3" width="5" height="18" rx="1.3"/>',
+    "skip-forward":
+      '<path d="M3 5Q3 3 5 4L16 11Q17 12 16 13L5 20Q3 21 3 19Z"/><rect x="18" y="4" width="3" height="16" rx="1"/>',
+    "skip-back":
+      '<path d="M21 5Q21 3 19 4L8 11Q7 12 8 13L19 20Q21 21 21 19Z"/><rect x="3" y="4" width="3" height="16" rx="1"/>',
+  };
+  if (solid[name]) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+      solid[name] +
+      "</svg>";
+    el.style.setProperty(
+      "--icon",
+      'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")',
+    );
+    return;
+  }
+  el.style.setProperty(
+    "--icon",
+    'url("node_modules/lucide-static/icons/' + name + '.svg")',
+  );
+}
+document.querySelectorAll("[data-i]").forEach((el) => icon(el, el.dataset.i));
+for (const id of ["bg", "style", "axis"]) {
+  const el = $(id);
+  const saved = localStorage.getItem(id);
+  if (Array.from(el.options).some((option) => option.value === saved))
+    el.value = saved;
+  el.onchange = () => (body.dataset[id] = localStorage[id] = el.value);
+  el.onchange();
+}
+
+function library(show) {
+  body.classList.toggle("open", show);
+  const button = $("library");
+  button.setAttribute("aria-expanded", String(show));
+  button.title = show ? "К плееру" : "Библиотека";
+  button.querySelector("span").textContent = button.title;
+  icon(button, show ? "arrow-left" : "library");
+  if (show) tracks[current]?.row.scrollIntoView({ block: "nearest" });
+}
+$("library").onclick = () => library(!body.classList.contains("open"));
+function view(mode) {
+  $("list").classList.toggle("grid", mode === "tiles");
+  for (const id of ["rows", "tiles"])
+    $(id).setAttribute("aria-pressed", String(mode === id));
+  localStorage.listView = mode;
+  tracks[current]?.row.scrollIntoView({ block: "nearest" });
+}
+$("rows").onclick = () => view("rows");
+$("tiles").onclick = () => view("tiles");
+$("settings").onclick = () => panel.showModal();
+$("done").onclick = () => panel.close();
+for (const key of ["minimize", "full", "close"])
+  $(key).onclick = () => desk.command(key);
+let tracks = [],
+  current = -1,
+  shuffle = false,
+  busy = false;
+const time = (t) =>
+  Number.isFinite(t)
+    ? Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0")
+    : "0:00";
+view(localStorage.listView || "rows");
+const palette = [
+  "#fbb416",
+  "#ff5551",
+  "#408eff",
+  "#a47aff",
+  "#ff84b5",
+  "#3bd2ad",
+  "#ff803c",
+  "#c3e55a",
+];
+const stickers = new Map();
+function assignSticker(track) {
+  const key = "sticker-" + track.id;
+  let color = localStorage.getItem(key);
+  if (!stickers.has(color)) {
+    const used = new Set(
+      tracks.slice(-(tracks.length % palette.length || 1)).map((t) => t.color),
+    );
+    const options = palette.filter((c) => !used.has(c));
+    color = options[Math.floor(Math.random() * options.length)];
+    localStorage.setItem(key, color);
+  }
+  track.color = color;
+  track.sticker = stickers.get(color);
+}
+
+// Decode only visible thumbnails, with at most two file reads in flight.
+const pending = new Set();
+let reading = 0;
+const thumbnails = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      const img = entry.target;
+      if (entry.isIntersecting) pending.add(img);
+      else pending.delete(img);
+    }
+    drain();
+  },
+  { root: $("list"), rootMargin: "120px" },
+);
+async function drain() {
+  while (reading < 2 && pending.size) {
+    const img = pending.values().next().value;
+    pending.delete(img);
+    thumbnails.unobserve(img);
+    reading++;
+    desk
+      .cover(img.dataset.id, true)
+      .then((cover) => {
+        if (cover) img.src = cover;
+      })
+      .catch(() => {})
+      .finally(() => {
+        reading--;
+        drain();
+      });
+  }
+}
+let visible = 0;
+function count() {
+  $("count").textContent = busy
+    ? "Загрузка… " + tracks.length
+    : "Треков в библиотеке · " + tracks.length;
+  $("exportFolder").disabled = busy || !tracks.length;
+  $("clear").disabled =
+    busy ||
+    !tracks.length ||
+    (desk.mobile && !tracks.some((t) => t.src.startsWith("blob:")));
+  $("empty").hidden = !!visible || busy;
+  $("empty").textContent = tracks.length
+    ? "Ничего не найдено"
+    : desk.mobile
+      ? "Добавь музыку из «Файлов»"
+      : "Добавь файлы или выбери папку с музыкой";
+}
+function match(t) {
+  t.row.hidden =
+    (desk.selected && !desk.selected(t)) ||
+    !(t.title + " " + t.artist)
+      .toLowerCase()
+      .includes($("search").value.trim().toLowerCase());
+  if (!t.row.hidden) visible++;
+}
+$("search").oninput = () => {
+  visible = 0;
+  tracks.forEach(match);
+  count();
+};
+desk.listen((t) => {
+  assignSticker(t);
+  const row = document.createElement("button");
+  row.innerHTML =
+    '<img alt="" draggable="false"/><span><b></b><small></small></span><small></small>';
+  const img = row.querySelector("img");
+  img.src = t.sticker;
+  img.dataset.id = t.id;
+  row.querySelector("b").textContent = t.title;
+  row.querySelector("small").textContent = t.artist;
+  row.lastChild.textContent = t.duration ? time(t.duration) : "–:––";
+  row.title = t.title + " · " + t.artist;
+  row.onclick = () => {
+    library(false);
+    const i = tracks.indexOf(t);
+    if (i === current) {
+      if (audio.paused) resume();
+      return;
+    }
+    choose(i, true, i < current ? -1 : 1);
+  };
+  $("list").append(row);
+  thumbnails.observe(img);
+  t.row = row;
+  tracks.push(t);
+  match(t);
+  count();
+  if (current === -1) choose(0, false);
+});
+async function load(mode) {
+  if (busy) return;
+  if (mode && mode !== "clear") {
+    $("search").value = "";
+    $("search").oninput();
+  }
+  busy = true;
+  count();
+  try {
+    await desk.load(mode);
+  } catch {
+    alert("Ошибка чтения библиотеки");
+  }
+  busy = false;
+  count();
+}
+$("files").onclick = () => load("files");
+$("folder").onclick = () => load("folder");
+$("add").onclick = () => load("files");
+$("clear").onclick = async () => {
+  if (
+    busy ||
+    !tracks.length ||
+    !confirm(
+      desk.mobile
+        ? "Убрать файлы iPhone из этого окна? На ПК ничего не изменится."
+        : "Очистить библиотеку? Файлы останутся на компьютере.",
+    )
+  )
+    return;
+  if (desk.mobile) {
+    const playing = tracks[current];
+    for (const t of tracks) {
+      if (!t.src.startsWith("blob:")) continue;
+      const img = t.row.querySelector("img");
+      thumbnails.unobserve(img);
+      pending.delete(img);
+      t.row.remove();
+      URL.revokeObjectURL(t.src);
+    }
+    tracks = tracks.filter((t) => !t.src.startsWith("blob:"));
+    current = tracks.indexOf(playing);
+    if (current < 0) {
+      revision++;
+      audio.removeAttribute("src");
+      audio.load();
+      if (tracks.length) choose(0, false);
+      else {
+        art.src = "art.svg";
+        art.style.visibility = "";
+        document.querySelector("h1").textContent = "Твоя музыка";
+        $("artist").textContent = "Выбери музыку в библиотеке";
+      }
+    }
+    await load("clear");
+    $("search").oninput();
+    return;
+  }
+  await load("clear");
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith("sticker-")) localStorage.removeItem(key);
+  location.reload();
+};
+// Fade a new, opaque thumbnail over the visible stack. A quick skip starts
+// from the current composite. Finishing a fade only retires older layers.
+function fadeBackground() {
+  const wash = $("wash");
+  const layer = document.createElement("canvas");
+  const scale = Math.min(
+    1,
+    384 / Math.max(art.naturalWidth, art.naturalHeight),
+  );
+  layer.width = Math.max(1, Math.round(art.naturalWidth * scale));
+  layer.height = Math.max(1, Math.round(art.naturalHeight * scale));
+  const ctx = layer.getContext("2d");
+  ctx.fillStyle = "#111216";
+  ctx.fillRect(0, 0, layer.width, layer.height);
+  ctx.drawImage(art, 0, 0, layer.width, layer.height);
+  if (
+    !wash.childElementCount ||
+    body.dataset.bg !== "blur" ||
+    reduced.matches
+  ) {
+    wash.replaceChildren(layer);
+    return;
+  }
+  wash.append(layer);
+  layer.animate([{ opacity: 0 }, { opacity: 1 }], {
+    duration: 640,
+    easing: "cubic-bezier(.36,0,.2,1)",
+  }).onfinish = () => {
+    while (layer.previousElementSibling) layer.previousElementSibling.remove();
+  };
+}
+function tint() {
+  fadeBackground();
+  const t = tracks[current];
+  if (t && art.src === t.sticker) {
+    body.style.setProperty("--tone", t.color);
+    return;
+  }
+  if (!art.src.startsWith("data:") && !art.src.startsWith("blob:")) {
+    body.style.removeProperty("--tone");
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 20;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(art, 0, 0, 20, 20);
+  const data = ctx.getImageData(0, 0, 20, 20).data;
+  let sums = [0, 0, 0],
+    total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const rgb = data.slice(i, i + 3),
+      w = 10 + Math.max(...rgb) - Math.min(...rgb);
+    rgb.forEach((v, j) => (sums[j] += v * w));
+    total += w;
+  }
+  const scale = Math.min(2, 170 / Math.max(...sums.map((v) => v / total)));
+  body.style.setProperty(
+    "--tone",
+    "rgb(" + sums.map((v) => Math.round((v * scale) / total)).join(",") + ")",
+  );
+}
+art.onload = tint;
+art.onerror = () => {
+  const fallback = tracks[current]?.sticker;
+  if (fallback && fallback !== art.src) art.src = fallback;
+};
+const sleeve = $("sleeve");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+let gesture = null,
+  revision = 0;
+function direction(x, y) {
+  const mode = $("axis").value;
+  return mode === "both" ? (Math.abs(x) > Math.abs(y) ? "x" : "y") : mode;
+}
+function targetIndex(d) {
+  if (desk.selected) {
+    const queue = tracks
+      .map((t, i) => (desk.selected(t) ? i : -1))
+      .filter((i) => i >= 0);
+    if (!queue.length) return current;
+    const k = queue.indexOf(current);
+    if (k < 0) return d > 0 ? queue[0] : queue.at(-1);
+    const delta =
+      shuffle && queue.length > 1 && d > 0
+        ? 1 + Math.floor(Math.random() * (queue.length - 1))
+        : d;
+    return queue[(k + delta + queue.length) % queue.length];
+  }
+  const n = tracks.length;
+  const offset =
+    shuffle && n > 1 && d > 0 ? 1 + Math.floor(Math.random() * (n - 1)) : d;
+  return (current + offset + n) % n;
+}
+async function readArt(track) {
+  const src = await desk.cover(track.id).catch(() => null);
+  if (!src) return track.sticker;
+  const image = new Image();
+  image.src = src;
+  try {
+    await image.decode();
+    return src;
+  } catch {
+    return track.sticker;
+  }
+}
+function pose(axis, offset, size) {
+  const angle = Math.max(-10, Math.min(10, (offset / size) * 11));
+  return axis === "y"
+    ? "translateY(" + offset + "px) rotate(" + -angle * 0.55 + "deg)"
+    : "translateX(" + offset + "px) rotate(" + angle + "deg)";
+}
+function stopGesture(returnHome = true) {
+  const g = gesture;
+  if (!g) return;
+  gesture = null;
+  if (sleeve.hasPointerCapture(g.id)) sleeve.releasePointerCapture(g.id);
+  if (g.preview) {
+    const preview = g.preview;
+    if (returnHome && !reduced.matches)
+      preview.animate([{ opacity: 1 }, { opacity: 0 }], 170).onfinish = () =>
+        preview.remove();
+    else preview.remove();
+  }
+  if (returnHome && g.offset && !reduced.matches) {
+    art.animate([{ transform: art.style.transform }, { transform: "none" }], {
+      duration: 235,
+      easing: "cubic-bezier(.2,.8,.25,1.1)",
+    });
+  }
+  art.style.transform = "";
+}
+function flyOut(dir, axis, g) {
+  const rect = sleeve.getBoundingClientRect();
+  const edge =
+    axis === "x"
+      ? dir > 0
+        ? rect.right
+        : innerWidth - rect.left
+      : dir > 0
+        ? rect.bottom
+        : innerHeight - rect.top;
+  const distance = edge + rect.width * 0.2 + 60;
+  const from = g?.offset || 0;
+  const speed = Math.abs(g?.velocity || 0);
+  const old = art.cloneNode();
+  old.removeAttribute("id");
+  old.setAttribute("aria-hidden", "true");
+  old.style.zIndex = "2";
+  sleeve.append(old);
+  const ms = Math.min(
+    460,
+    Math.max(185, (distance - Math.abs(from)) / (1.1 + speed * 0.55)),
+  );
+  old.animate(
+    [
+      { transform: pose(axis, from, rect.width) },
+      { transform: pose(axis, -dir * distance, rect.width) },
+    ],
+    { duration: ms, easing: "cubic-bezier(.24,.18,.55,1)", fill: "forwards" },
+  ).onfinish = () => old.remove();
+}
+async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
+  const t = tracks[i];
+  if (!t) return library(true);
+  const version = ++revision;
+  const animate =
+    dir &&
+    !reduced.matches &&
+    i !== current &&
+    !body.classList.contains("open") &&
+    art.style.visibility !== "hidden";
+  const startScale = swipe?.scale || 0.87;
+  const ready = swipe?.ready || readArt(t);
+  if (animate) flyOut(dir, axis, swipe);
+  stopGesture(false);
+  art.getAnimations().forEach((a) => a.cancel());
+  art.style.visibility = "hidden";
+  tracks[current]?.row.classList.remove("active");
+  current = i;
+  t.row.classList.add("active");
+  document.querySelector("h1").textContent = t.title;
+  $("artist").textContent = t.artist;
+  desk.playing?.(t);
+  if (desk.source) {
+    audio.pause();
+    try {
+      const url = await desk.source(t.id);
+      if (version !== revision) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const last = audio.src;
+      audio.src = url;
+      if (last.startsWith("blob:")) URL.revokeObjectURL(last);
+    } catch {
+      if (version !== revision) return;
+      audio.removeAttribute("src");
+      audio.load();
+      $("artist").textContent = "Трек недоступен. Добавь файл заново.";
+      start = false;
+    }
+  } else audio.src = t.src;
+  if (start) resume();
+  const src = await ready;
+  if (version !== revision) return;
+  desk.media?.(t, src);
+  art.src = src;
+  art.style.visibility = "";
+  if (animate)
+    art.animate(
+      [
+        {
+          transform: "scale(" + startScale + ")",
+          opacity: swipe?.preview ? 1 : 0.55,
+        },
+        { transform: "scale(1)", opacity: 1 },
+      ],
+      { duration: 355, easing: "cubic-bezier(.18,.72,.24,1)" },
+    );
+}
+function step(d, axis) {
+  if (!tracks.length) return library(true);
+  choose(targetIndex(d), true, d, axis);
+}
+function resume() {
+  audio.play().catch((e) => {
+    if (e.name !== "AbortError")
+      $("artist").textContent = "Не удалось воспроизвести файл";
+  });
+}
+$("play").onclick = () =>
+  current < 0 ? library(true) : audio.paused ? resume() : audio.pause();
+$("next").onclick = () => step(1);
+$("prev").onclick = () => step(-1);
+$("shuffle").onclick = () =>
+  (shuffle = $("shuffle").classList.toggle("active"));
+$("repeat").onclick = () =>
+  (audio.loop = $("repeat").classList.toggle("active"));
+audio.onended = () => step(1);
+audio.onplay = () => icon($("play"), "pause");
+audio.onpause = () => icon($("play"), "play");
+function fill(el) {
+  el.style.setProperty("--pct", (el.value / (el.max || 100)) * 100 + "%");
+}
+audio.ontimeupdate = audio.onloadedmetadata = () => {
+  if (tracks[current] && Number.isFinite(audio.duration))
+    tracks[current].row.lastChild.textContent = time(audio.duration);
+  seek.max = Number.isFinite(audio.duration) ? audio.duration : 1;
+  seek.value = audio.currentTime;
+  fill(seek);
+  $("duration").textContent = time(audio.duration);
+  $("elapsed").textContent = time(audio.currentTime);
+};
+seek.oninput = () => {
+  if (Number.isFinite(audio.duration)) audio.currentTime = +seek.value;
+};
+vol.value = localStorage.volume || 80;
+vol.oninput = () => {
+  localStorage.volume = vol.value;
+  audio.volume = vol.value / 100;
+  audio.muted = false;
+  fill(vol);
+};
+audio.onvolumechange = () =>
+  icon($("mute"), audio.muted || !audio.volume ? "volume-x" : "volume-2");
+vol.oninput();
+$("mute").onclick = () => (audio.muted = !audio.muted);
+sleeve.onpointerdown = (e) => {
+  if (
+    e.button !== 0 ||
+    !e.isPrimary ||
+    gesture ||
+    tracks.length < 2 ||
+    art.style.visibility === "hidden"
+  )
+    return;
+  art.getAnimations().forEach((a) => a.cancel());
+  sleeve.setPointerCapture(e.pointerId);
+  gesture = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    size: sleeve.clientWidth,
+    offset: 0,
+    time: e.timeStamp,
+    velocity: 0,
+  };
+};
+function moveCover(e) {
+  const g = gesture;
+  if (!g || g.id !== e.pointerId) return;
+  const dx = e.clientX - g.x,
+    dy = e.clientY - g.y;
+  if (!g.axis) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return;
+    g.axis = direction(dx, dy);
+  }
+  const offset = g.axis === "x" ? dx : dy;
+  const dt = e.timeStamp - g.time;
+  if (dt > 0) {
+    if (dt > 100 || offset !== g.offset) g.velocity = (offset - g.offset) / dt;
+    g.time = e.timeStamp;
+  }
+  g.offset = offset;
+  art.style.transform = pose(g.axis, offset, g.size);
+  const dir = -Math.sign(offset);
+  if (!dir) return;
+  if (dir !== g.dir) {
+    g.dir = dir;
+    g.index = targetIndex(dir);
+    g.preview?.remove();
+    g.preview = null;
+    const pending = (g.ready = readArt(tracks[g.index]));
+    pending.then((src) => {
+      if (gesture !== g || g.ready !== pending) return;
+      const under = (g.preview = new Image());
+      under.src = src;
+      under.alt = "";
+      under.className = "cover";
+      under.style.transform = "scale(" + g.scale + ")";
+      sleeve.insertBefore(under, art);
+    });
+  }
+  g.scale = 0.87 + 0.12 * Math.min(1, Math.abs(offset) / g.size);
+  if (g.preview) g.preview.style.transform = "scale(" + g.scale + ")";
+}
+sleeve.onpointermove = moveCover;
+sleeve.onpointerup = (e) => {
+  const g = gesture;
+  if (!g || g.id !== e.pointerId) return;
+  moveCover(e);
+  const distance = Math.abs(g.offset);
+  const flick = distance > 14 && g.velocity * Math.sign(g.offset) > 0.55;
+  if (flick || distance > Math.min(105, g.size * 0.22))
+    choose(g.index, true, g.dir, g.axis, g);
+  else stopGesture();
+};
+sleeve.onpointercancel = sleeve.onlostpointercapture = (e) => {
+  if (gesture?.id === e.pointerId) stopGesture();
+};
+window.addEventListener("blur", () => stopGesture());
+window.addEventListener("resize", () => stopGesture(false));
+let last = 0;
+sleeve.onwheel = (e) => {
+  e.preventDefault();
+  if (gesture || Date.now() - last < 450) return;
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (delta) {
+    step(Math.sign(delta), direction(e.deltaX, e.deltaY));
+    last = Date.now();
+  }
+};
+onkeydown = (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape") {
+    if (body.classList.contains("open")) library(false);
+    else desk.command("escape");
+  }
+  if (e.key === "F11") {
+    e.preventDefault();
+    desk.command("full");
+  }
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    $("play").click();
+  }
+  if (e.key === "ArrowRight") step(1);
+  if (e.key === "ArrowLeft") step(-1);
+};
+if (art.complete && art.naturalWidth && !$("wash").childElementCount) tint();
+desk.sticker().then((svg) => {
+  for (const color of palette) {
+    const url =
+      "data:image/svg+xml;charset=utf-8," +
+      encodeURIComponent(svg.replace("#fbb416", color));
+    stickers.set(color, url);
+  }
+  load();
+});
+
+// Local sharing is opt-in and ends on disconnect or when the window closes.
+const pair = $("pair");
+let shared = null;
+function renderShare({ session, addresses }) {
+  shared = session;
+  $("network").replaceChildren(
+    ...addresses.map((n) => new Option(n.name + " · " + n.address, n.address)),
+  );
+  $("networkLabel").hidden = !!session || !addresses.length;
+  $("copyLink").hidden = $("qr").hidden = !session;
+  $("qr").src = session?.qr || "icon.png";
+  $("phone").classList.toggle("active", !!session);
+  $("pairToggle").textContent = session
+    ? "Отключить доступ"
+    : "Включить доступ";
+  $("pairToggle").disabled = !session && !addresses.length;
+  $("pairStatus").textContent = session
+    ? "Доступ включён · " + session.address
+    : addresses.length
+      ? ""
+      : "Подключись к домашней сети Wi-Fi или Ethernet.";
+}
+$("phone").onclick = async () => {
+  renderShare(await desk.phone("status"));
+  pair.showModal();
+};
+$("pairClose").onclick = () => pair.close();
+$("pairToggle").onclick = async () => {
+  $("pairToggle").disabled = true;
+  try {
+    renderShare(
+      await desk.phone(shared ? "stop" : "start", $("network").value),
+    );
+  } catch {
+    $("pairStatus").textContent =
+      "Не удалось открыть порт 48652. Проверь сеть или выбери другой адаптер.";
+    $("pairToggle").disabled = false;
+  }
+};
+$("copyLink").onclick = async () => {
+  if (!shared) return;
+  try {
+    await navigator.clipboard.writeText(shared.url);
+    $("pairStatus").textContent = "Ссылка скопирована";
+  } catch {
+    $("pairStatus").textContent = shared.url;
+  }
+};
+
+const stream = $("stream");
+$("cloud").onclick = () => {
+  $("linkStatus").textContent = "";
+  stream.showModal();
+};
+$("streamClose").onclick = () => stream.close();
+stream.onclose = () => $("widget").replaceChildren();
+$("linkForm").onsubmit = (e) => {
+  e.preventDefault();
+  const value = $("link").value.trim();
+  const canonical =
+    /^https:\/\/(?:www\.|m\.)?soundcloud\.com\/([a-z0-9_-]+\/(?:sets\/)?[a-z0-9_-]+)\/?(?:[?#].*)?$/i.exec(
+      value,
+    );
+  if (!canonical) {
+    $("linkStatus").textContent =
+      "Нужна полная ссылка soundcloud.com/автор/трек или soundcloud.com/автор/sets/плейлист.";
+    return;
+  }
+  const url = "https://soundcloud.com/" + canonical[1];
+  const widget = document.createElement("iframe");
+  widget.title = "SoundCloud";
+  widget.height = canonical[1].includes("/sets/") ? 350 : 166;
+  widget.referrerPolicy = "no-referrer";
+  widget.src =
+    "https://w.soundcloud.com/player/?" +
+    new URLSearchParams({
+      url,
+      auto_play: "false",
+      show_comments: "false",
+      show_user: "true",
+    });
+  audio.pause();
+  $("linkStatus").textContent = "";
+  $("widget").replaceChildren(widget);
+};
+
+if (desk.exportFiles) {
+  const send = $("exportFolder"),
+    note = $("notice");
+  send.hidden = false;
+  send.title = "Скопировать музыку в Google Drive или другую папку";
+  desk.onExport((i, total) => {
+    if (!busy) return;
+    note.hidden = false;
+    note.textContent = "Копирую треки · " + i + " / " + total;
+  });
+  send.onclick = async () => {
+    if (busy || !tracks.length) return;
+    busy = true;
+    count();
+    note.hidden = true;
+    try {
+      const r = await desk.exportFiles();
+      if (!r) return;
+      note.hidden = false;
+      note.textContent =
+        "Скопировано · " +
+        r.added +
+        "   Уже в папке · " +
+        r.skipped +
+        "   Ошибок · " +
+        r.failed +
+        ". Если это Google Drive, дождись окончания синхронизации.";
+    } catch {
+      note.hidden = false;
+      note.textContent =
+        "Не удалось выгрузить музыку. Проверь доступ к папке и свободное место.";
+    } finally {
+      busy = false;
+      count();
+    }
+  };
+}

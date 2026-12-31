@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://w.soundcloud.com; style-src 'self' 'unsafe-inline'; object-src 'none'"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#24252a" />
+  <link rel="icon" href="icon.png" />
+  <link rel="apple-touch-icon" href="touch.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>Flipbeat</title
+  ><link rel="stylesheet" href="style.css" />
+  <body>
+    <div id="back" aria-hidden="true"><div id="wash"></div></div>
+    <header>
+      <strong><img src="icon.png" width="28" alt="" />Flipbeat</strong>
+      <div class="navigation">
+        <button
+          id="library"
+          data-i="library"
+          title="Библиотека"
+          aria-expanded="false"
+        >
+          <span>Библиотека</span>
+        </button>
+        <button
+          id="settings"
+          data-i="sliders-horizontal"
+          title="Оформление"
+        ></button>
+      </div>
+      <button id="minimize" title="Свернуть" aria-label="Свернуть"></button>
+      <button id="full" data-i="expand" title="Полный экран · F11"></button>
+      <button id="close" data-i="x" title="Закрыть"></button>
+    </header>
+    <div id="layout">
+      <aside aria-label="Библиотека">
+        <section class="heading">
+          <h2>Библиотека</h2>
+          <div class="views">
+            <button id="rows" data-i="list" title="Список"></button>
+            <button id="tiles" data-i="layout-grid" title="Сетка"></button>
+          </div>
+        </section>
+        <section class="imports">
+          <div class="find" data-i="search">
+            <input
+              id="search"
+              type="search"
+              placeholder="Найти трек или исполнителя"
+              aria-label="Поиск по библиотеке"
+            />
+          </div>
+          <button id="files" data-i="plus">Файлы</button>
+          <button id="folder" data-i="folder-plus">Папка</button>
+        </section>
+        <section class="sources">
+          <button id="exportFolder" hidden>Выгрузить в папку</button>
+          <button id="phone">iPhone</button>
+          <button id="cloud">SoundCloud</button>
+          <button id="refresh" hidden>Обновить с ПК</button>
+        </section>
+        <small id="notice" hidden role="status"></small>
+        <div id="list"></div>
+        <p id="empty"></p>
+        <section class="foot">
+          <small id="count"></small>
+          <button id="clear" data-i="list-x" title="Очистить список"></button>
+        </section>
+      </aside>
+      <main>
+        <article>
+          <div id="sleeve">
+            <img
+              id="art"
+              class="cover"
+              draggable="false"
+              src="art.svg"
+              alt="Обложка"
+            />
+          </div>
+          <section id="info">
+            <div>
+              <h1>Твоя музыка</h1>
+              <div id="artist">Добавь музыку из «Файлов»</div>
+            </div>
+            <button id="add" data-i="plus" title="Добавить файлы"></button>
+          </section>
+          <input
+            id="seek"
+            type="range"
+            aria-label="Позиция"
+            value="0"
+            step=".01"
+          />
+          <section class="times">
+            <span id="elapsed">0:00</span><span id="duration">0:00</span>
+          </section>
+          <section class="controls">
+            <button id="shuffle" data-i="shuffle" title="Перемешать"></button
+            ><button id="prev" data-i="skip-back" title="Назад"></button
+            ><button
+              id="play"
+              data-i="play"
+              title="Играть или приостановить"
+            ></button
+            ><button id="next" data-i="skip-forward" title="Вперёд"></button
+            ><button id="repeat" data-i="repeat" title="Повтор трека"></button>
+          </section>
+          <section class="volume">
+            <button id="mute" data-i="volume-2" title="Звук"></button
+            ><input
+              type="range"
+              id="volume"
+              aria-label="Громкость"
+              value="80"
+            />
+          </section>
+        </article>
+      </main>
+    </div>
+    <dialog>
+      <section>
+        <h2>Оформление</h2>
+        <button id="done" data-i="x" title="Закрыть"></button>
+      </section>
+      <label
+        >Фон<select id="bg">
+          <option value="gradient">Градиент из обложки</option>
+          <option value="blur">Размытая обложка</option>
+          <option value="dark">Графитовый</option>
+        </select></label
+      >
+      <label
+        >Стиль<select id="style">
+          <option value="mix">Смешанный</option>
+          <option value="pop">Мультяшный</option>
+        </select></label
+      >
+      <label
+        >Перелистывание<select id="axis">
+          <option value="x">По горизонтали</option>
+          <option value="y">По вертикали</option>
+          <option value="both">В обе стороны</option>
+        </select></label
+      >
+      <p>Тяни обложку мышью или крути колесо над ней.</p>
+    </dialog>
+    <dialog id="pair">
+      <section>
+        <h2>Flipbeat на iPhone</h2>
+        <button id="pairClose" title="Закрыть" data-i="x"></button>
+      </section>
+      <p>
+        Подключи iPhone к тому же Wi-Fi и открой QR-код камерой. Оставь Flipbeat
+        на компьютере открытым.
+      </p>
+      <p>
+        Только для доверенной сети. Соединение по HTTP без шифрования. По ссылке
+        доступны все треки из библиотеки до отключения доступа.
+      </p>
+      <label id="networkLabel"
+        >Сеть компьютера<select id="network"></select
+      ></label>
+      <img id="qr" hidden alt="Открыть Flipbeat на телефоне" />
+      <button id="copyLink" hidden>Скопировать ссылку</button>
+      <p id="pairStatus" role="status"></p>
+      <button id="pairToggle" class="primary">Включить доступ</button>
+    </dialog>
+    <dialog id="stream">
+      <section>
+        <h2>SoundCloud</h2>
+        <button id="streamClose" title="Закрыть" data-i="x"></button>
+      </section>
+      <p>
+        Вставь публичную ссылку на трек или плейлист с разрешённым встраиванием.
+        Музыка играет в официальном плеере SoundCloud, пока это окно открыто.
+      </p>
+      <form id="linkForm">
+        <input
+          type="url"
+          id="link"
+          required
+          aria-label="Ссылка на SoundCloud"
+          placeholder="https://soundcloud.com/…"
+          autocomplete="off"
+        />
+        <button class="primary">Открыть в плеере</button>
+      </form>
+      <p id="linkStatus" role="status"></p>
+      <div id="widget"></div>
+    </dialog>
+    <audio playsinline></audio>
+    <script src="offline.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

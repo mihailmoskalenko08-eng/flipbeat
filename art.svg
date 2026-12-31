@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="101 69 300 300">
+  <defs>
+    <pattern id="tiles" width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="translate(116 79)">
+      <rect width="60" height="60" fill="#393939"/>
+      <path d="M0 0H30V30H0ZM30 30H60V60H30Z" fill="#414141"/>
+    </pattern>
+  </defs>
+  <rect x="101" y="69" width="300" height="300" fill="url(#tiles)"/>
+  <path fill="#fbb416" stroke="#fff" stroke-width="3.8" stroke-linejoin="round" d="
+    M240 123 L263 123 Q274 123 274 134 L274 145
+    C274 152 282 155 287 150 L294 143 Q302 135 310 143 L324 158
+    Q332 166 324 174 L317 181 C312 187 314 196 321 196 L333 196
+    Q344 196 344 207 L344 232 Q344 244 333 244 L322 244
+    C315 244 312 253 317 259 L324 266 Q332 274 324 282 L310 297
+    Q302 305 294 297 L286 289 C281 284 274 288 274 295 L274 304
+    Q274 315 263 315 L240 315 Q229 315 229 304 L229 294
+    C229 287 221 284 216 289 L209 296 Q201 304 193 296 L178 281
+    Q170 273 178 265 L185 258 C190 252 187 243 180 243 L170 243
+    Q159 243 159 232 L159 206 Q159 195 170 195 L181 195
+    C188 195 190 186 185 180 L178 173 Q170 165 178 157 L193 143
+    Q201 135 209 143 L216 150 C221 155 229 153 229 146 L229 134
+    Q229 123 240 123 Z"/>
+  <g stroke="#080603" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path stroke-width="5.6" d="M213 214.5 236.5 229 213 242.5M292.5 216 270 229 292.5 243.5"/>
+    <path stroke-width="5.3" d="M242 243 C243 258 262 259 263 243"/>
+    <path stroke-width="4.4" d="M258 253 Q264 261 268.5 255 Q272 250 263 247"/>
+  </g>
+</svg>
