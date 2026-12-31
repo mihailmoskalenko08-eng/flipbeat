@@ -1,0 +1,22 @@
+{
+  "name": "flipbeat",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@fontsource/manrope": "^6.0.0",
+    "lucide-static": "^1.98.0",
+    "music-metadata": "^13.11.0"
+  },
+  "productName": "Flipbeat",
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "prettier": "^3.10.3"
+  }
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'"
+  />
+  <title>Flipbeat</title
+  ><link rel="stylesheet" href="style.css" />
+  <body>
+    <div id="back"></div>
+    <header>
+      <strong><i data-i="audio-lines"></i>Flipbeat</strong>
+      <button id="library" data-i="library" title="Библиотека"></button>
+      <button id="pin" data-i="pin" title="Поверх окон"></button>
+      <button
+        id="settings"
+        data-i="sliders-horizontal"
+        title="Оформление"
+      ></button>
+      <button id="full" data-i="expand" title="Полный экран · F11"></button>
+      <button id="close" data-i="x" title="Закрыть"></button>
+    </header>
+    <div id="layout">
+      <aside>
+        <section>
+          <h2>Библиотека</h2>
+          <button id="clear" data-i="list-x" title="Очистить список"></button
+          ><button id="hide" data-i="x" title="Скрыть"></button>
+        </section>
+        <section class="imports">
+          <button id="files" data-i="plus">Файлы</button
+          ><button id="folder" data-i="folder-plus">Папка</button>
+        </section>
+        <input id="search" type="search" placeholder="Поиск по библиотеке" />
+        <div id="list"></div>
+        <small id="count"></small>
+      </aside>
+      <main>
+        <article>
+          <div id="sleeve">
+            <img id="art" draggable="false" src="art.svg" alt="Обложка" />
+          </div>
+          <section id="info">
+            <div>
+              <h1>Твоя музыка</h1>
+              <div id="artist">Добавь треки с компьютера</div>
+            </div>
+            <button id="add" data-i="plus" title="Добавить музыку"></button>
+          </section>
+          <input
+            id="seek"
+            type="range"
+            aria-label="Позиция"
+            value="0"
+            step=".01"
+          />
+          <section class="times">
+            <span id="elapsed">0:00</span><span id="duration">0:00</span>
+          </section>
+          <section class="controls">
+            <button id="shuffle" data-i="shuffle" title="Перемешать"></button
+            ><button id="prev" data-i="skip-back" title="Назад"></button
+            ><button
+              id="play"
+              data-i="play"
+              title="Играть или приостановить"
+            ></button
+            ><button id="next" data-i="skip-forward" title="Вперёд"></button
+            ><button id="repeat" data-i="repeat" title="Повтор трека"></button>
+          </section>
+          <section class="volume">
+            <button id="mute" data-i="volume-2" title="Звук"></button
+            ><input
+              type="range"
+              id="volume"
+              aria-label="Громкость"
+              value="80"
+            />
+          </section>
+        </article>
+      </main>
+    </div>
+    <dialog>
+      <section>
+        <h2>Оформление</h2>
+        <button id="done" data-i="x" title="Закрыть"></button>
+      </section>
+      <label
+        >Фон<select id="bg">
+          <option value="gradient">Градиент из обложки</option>
+          <option value="blur">Размытая обложка</option>
+          <option value="dark">Тёмный</option>
+        </select></label
+      >
+      <label
+        >Стиль<select id="style">
+          <option value="mix">Смешанный</option>
+          <option value="pop">Мультяшный</option>
+          <option value="minimal">Минимализм</option>
+        </select></label
+      >
+      <label
+        >Перелистывание<select id="axis">
+          <option value="x">По горизонтали</option>
+          <option value="y">По вертикали</option>
+          <option value="both">В обе стороны</option>
+        </select></label
+      >
+      <p>Тяни обложку мышью или крути колесо над ней.</p>
+    </dialog>
+    <audio></audio>
+    <script src="app.js"></script>
+  </body>
+</html>
