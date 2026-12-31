@@ -1,0 +1,60 @@
+name: Package and test Flipbeat Preview 2
+on:
+  push:
+    branches: [build/flipbeat-preview-2]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build full ZIP and incremental update from verified Preview 1
+        run: |
+          set -eu
+          curl --fail --location --retry 3 -o previous.zip https://github.com/mihailmoskalenko08-eng/flipbeat/releases/download/v1.0.0-preview.1/Flipbeat-Windows-x64.zip
+          echo 'ccba4917772181fb81165120c2d9be33af92780b872c966334e215392ac51dbd  previous.zip' | sha256sum -c -
+          unzip -q previous.zip
+          cp app.js index.html index.js style.css Flipbeat/resources/app/
+          for f in bridge.js art.svg package.json package-lock.json; do cmp "$f" "Flipbeat/resources/app/$f"; done
+          (cd Flipbeat && zip -9q ../Flipbeat-Update-from-Preview-1.zip resources/app/{app.js,index.html,index.js,style.css})
+          zip -rq -6 Flipbeat-Windows-x64.zip Flipbeat
+          unzip -tq Flipbeat-Windows-x64.zip
+          unzip -tq Flipbeat-Update-from-Preview-1.zip
+      - name: Attach ZIP files to Preview 2 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0-preview.2 Flipbeat-Windows-x64.zip Flipbeat-Update-from-Preview-1.zip
+  windows:
+    runs-on: windows-latest
+    needs: package
+    timeout-minutes: 8
+    steps:
+      - name: Check that Windows opens the player from the packaged ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v1.0.0-preview.2 --pattern Flipbeat-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP unavailable' }
+          Expand-Archive -LiteralPath Flipbeat-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/Flipbeat test"
+          $exe = "$env:RUNNER_TEMP/Flipbeat test/Flipbeat/Flipbeat.exe"
+          $player = Start-Process -FilePath $exe -PassThru
+          try {
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $player.Refresh()
+              if ($player.HasExited) {throw "Player closed ($($player.ExitCode))"}
+              if ($player.MainWindowTitle -eq 'Flipbeat' -and $player.Responding) {break}
+            }
+            if ($player.MainWindowTitle -ne 'Flipbeat' -or !$player.Responding) {throw 'Window did not respond'}
+            Write-Host 'Flipbeat window opened and responded on Windows.'
+          } finally {
+            if (!$player.HasExited) { [void]$player.CloseMainWindow() }
+          }
