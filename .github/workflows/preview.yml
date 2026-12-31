@@ -1,0 +1,68 @@
+name: Package and test Flipbeat Preview 3
+on:
+  push:
+    branches: [build/flipbeat-preview-3]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build web player and update Windows icon using verified Preview 2
+        run: |
+          set -eu
+          curl --fail --location --retry 3 -o previous.zip https://github.com/mihailmoskalenko08-eng/flipbeat/releases/download/v1.0.0-preview.2/Flipbeat-Windows-x64.zip
+          echo '550d9d0c08eb5552f7889f4e1a9ac66b7b927bf166998e8d590f15f4929ad785  previous.zip' | sha256sum -c -
+          unzip -q previous.zip
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run web
+          node tools/icons.mjs Flipbeat/Flipbeat.exe new.exe
+          mv new.exe Flipbeat/Flipbeat.exe
+          cp app.js index.html index.js style.css bridge.js art.svg icon.png touch.png manifest.webmanifest mobile.js tags.js share.js package*.json Flipbeat/resources/app/
+          cp -r node_modules/qrcode-generator Flipbeat/resources/app/node_modules/
+          zip -rq -6 Flipbeat-Windows-x64.zip Flipbeat
+          unzip -tq Flipbeat-Windows-x64.zip
+          sha256sum Flipbeat-Windows-x64.zip
+      - name: Attach Windows ZIP to Preview 3 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0-preview.3 Flipbeat-Windows-x64.zip
+  windows:
+    runs-on: windows-latest
+    needs: package
+    permissions:
+      contents: write
+    timeout-minutes: 8
+    steps:
+      - name: Check that Windows opens the player from the packaged ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v1.0.0-preview.3 --pattern Flipbeat-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP unavailable' }
+          Expand-Archive -LiteralPath Flipbeat-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/Flipbeat test"
+          $exe = "$env:RUNNER_TEMP/Flipbeat test/Flipbeat/Flipbeat.exe"
+          $player = Start-Process -FilePath $exe -PassThru
+          try {
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $player.Refresh()
+              if ($player.HasExited) {throw "Player closed ($($player.ExitCode))"}
+              if ($player.MainWindowTitle -eq 'Flipbeat' -and $player.Responding) {break}
+            }
+            if ($player.MainWindowTitle -ne 'Flipbeat' -or !$player.Responding) {throw 'Window did not respond'}
+            Write-Host 'Flipbeat window opened and responded on Windows.'
+          } finally {
+            if (!$player.HasExited) { [void]$player.CloseMainWindow() }
+          }
