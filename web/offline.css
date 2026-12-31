@@ -1,0 +1,119 @@
+.offline .sources {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  padding: 2px 0;
+  gap: 7px;
+}
+.offline .sources button {
+  flex: none;
+  white-space: nowrap;
+  --size: 15px;
+  font-size: 13px;
+  padding: 7px 12px;
+  max-width: 220px;
+  overflow: hidden;
+}
+.offline #cloud {
+  order: 4;
+}
+.offline .sources .selected {
+  color: #15151a;
+  background: var(--accent);
+  border-color: transparent;
+}
+.offline .sources .selected::before {
+  background-color: currentColor;
+}
+.offline .foot {
+  padding-bottom: 4px;
+}
+.offline #info {
+  gap: 2px;
+}
+.offline #info button {
+  --size: 22px;
+  min-width: 44px;
+  height: 44px;
+}
+.offline #heart[aria-pressed="true"] {
+  color: var(--accent);
+}
+.offline #heart[aria-pressed="true"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22 3 13C-4 5 6-2 12 5 18-2 28 5 21 13Z'/%3E%3C/svg%3E");
+}
+.offline #notice {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #ffffffac;
+}
+.offline #artist {
+  max-width: 100%;
+}
+.offline #empty {
+  max-width: 260px;
+  line-height: 1.6;
+}
+.sheet {
+  max-height: 80dvh;
+  overflow: auto;
+}
+.sheet h2 {
+  word-break: break-word;
+}
+.sheet p {
+  line-height: 1.5;
+  font-size: 14px;
+}
+.sheet > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  border-radius: 12px;
+  padding: 11px 12px;
+  text-align: left;
+  background: #ffffff0d;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.sheet .danger {
+  color: #ff9292;
+}
+@media (max-height: 480px) {
+  .offline #notice {
+    font-size: 11px;
+  }
+  .offline .foot {
+    display: none;
+  }
+  .offline .sources button {
+    padding: 4px 10px;
+    min-height: 28px;
+  }
+}
+.offline #cloud {
+  font-size: 12px;
+  order: 0;
+  margin-left: auto;
+  margin-right: 4px;
+  padding: 5px 10px;
+}
+.offline .foot #count {
+  font-size: 12px;
+}
+.offline .sources {
+  justify-content: flex-start;
+}
+@media (max-width: 355px) {
+  .offline .sources button {
+    padding: 6px 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .offline .sources {
+    gap: 5px;
+  }
+}

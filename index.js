@@ -41,6 +41,46 @@ app.whenReady().then(async () => {
     if (action === "stop") sharing.stop();
     return sharing.status();
   });
+  let exporting = false;
+  ipcMain.handle("export", async (event) => {
+    if (
+      exporting ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      !catalog.size
+    )
+      return;
+    exporting = true;
+    try {
+      const files = Array.from(catalog.values(), (track) => track.file);
+      const r = await dialog.showOpenDialog(win, {
+        title: "Выбери папку в Google Drive или на компьютере",
+        properties: ["openDirectory", "createDirectory"],
+        buttonLabel: "Выбрать папку",
+      });
+      if (r.canceled || !r.filePaths.length) return;
+      const dir = r.filePaths[0];
+      const yes = await dialog.showMessageBox(win, {
+        type: "question",
+        title: "Выгрузить в папку",
+        message: "Скопировать всю библиотеку? Треков: " + files.length,
+        detail:
+          dir +
+          "\n\nСуществующие файлы сохранятся. Если папка общая, её участники смогут прослушать копии.",
+        buttons: ["Скопировать", "Отмена"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (yes.response !== 0) return;
+      const { exportTracks } = require("./export.js");
+      return await exportTracks(files, dir, (n, total) => {
+        if (win.isDestroyed()) return false;
+        win.webContents.send("export-progress", n, total);
+        return true;
+      });
+    } finally {
+      exporting = false;
+    }
+  });
   let paths = [];
   try {
     paths = JSON.parse(await fs.readFile(db, "utf8"));

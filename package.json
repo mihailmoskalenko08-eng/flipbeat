@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "web": "esbuild web/tags.js --bundle --format=esm --platform=browser --minify --outfile=tags.js",
-    "prestart": "npm run web"
+    "prestart": "npm run web",
+    "pwa": "npm run web && node tools/pwa.mjs"
   },
   "keywords": [],
   "author": "",

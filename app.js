@@ -136,6 +136,7 @@ function count() {
   $("count").textContent = busy
     ? "Загрузка… " + tracks.length
     : "Треков в библиотеке · " + tracks.length;
+  $("exportFolder").disabled = busy || !tracks.length;
   $("clear").disabled =
     busy ||
     !tracks.length ||
@@ -148,9 +149,11 @@ function count() {
       : "Добавь файлы или выбери папку с музыкой";
 }
 function match(t) {
-  t.row.hidden = !(t.title + " " + t.artist)
-    .toLowerCase()
-    .includes($("search").value.trim().toLowerCase());
+  t.row.hidden =
+    (desk.selected && !desk.selected(t)) ||
+    !(t.title + " " + t.artist)
+      .toLowerCase()
+      .includes($("search").value.trim().toLowerCase());
   if (!t.row.hidden) visible++;
 }
 $("search").oninput = () => {
@@ -325,6 +328,19 @@ function direction(x, y) {
   return mode === "both" ? (Math.abs(x) > Math.abs(y) ? "x" : "y") : mode;
 }
 function targetIndex(d) {
+  if (desk.selected) {
+    const queue = tracks
+      .map((t, i) => (desk.selected(t) ? i : -1))
+      .filter((i) => i >= 0);
+    if (!queue.length) return current;
+    const k = queue.indexOf(current);
+    if (k < 0) return d > 0 ? queue[0] : queue.at(-1);
+    const delta =
+      shuffle && queue.length > 1 && d > 0
+        ? 1 + Math.floor(Math.random() * (queue.length - 1))
+        : d;
+    return queue[(k + delta + queue.length) % queue.length];
+  }
   const n = tracks.length;
   const offset =
     shuffle && n > 1 && d > 0 ? 1 + Math.floor(Math.random() * (n - 1)) : d;
@@ -419,10 +435,30 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   t.row.classList.add("active");
   document.querySelector("h1").textContent = t.title;
   $("artist").textContent = t.artist;
-  audio.src = t.src;
+  desk.playing?.(t);
+  if (desk.source) {
+    audio.pause();
+    try {
+      const url = await desk.source(t.id);
+      if (version !== revision) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const last = audio.src;
+      audio.src = url;
+      if (last.startsWith("blob:")) URL.revokeObjectURL(last);
+    } catch {
+      if (version !== revision) return;
+      audio.removeAttribute("src");
+      audio.load();
+      $("artist").textContent = "Трек недоступен. Добавь файл заново.";
+      start = false;
+    }
+  } else audio.src = t.src;
   if (start) resume();
   const src = await ready;
   if (version !== revision) return;
+  desk.media?.(t, src);
   art.src = src;
   art.style.visibility = "";
   if (animate)
@@ -683,3 +719,41 @@ $("linkForm").onsubmit = (e) => {
   $("linkStatus").textContent = "";
   $("widget").replaceChildren(widget);
 };
+
+if (desk.exportFiles) {
+  const send = $("exportFolder"),
+    note = $("notice");
+  send.hidden = false;
+  send.title = "Скопировать музыку в Google Drive или другую папку";
+  desk.onExport((i, total) => {
+    if (!busy) return;
+    note.hidden = false;
+    note.textContent = "Копирую треки · " + i + " / " + total;
+  });
+  send.onclick = async () => {
+    if (busy || !tracks.length) return;
+    busy = true;
+    count();
+    note.hidden = true;
+    try {
+      const r = await desk.exportFiles();
+      if (!r) return;
+      note.hidden = false;
+      note.textContent =
+        "Скопировано · " +
+        r.added +
+        "   Уже в папке · " +
+        r.skipped +
+        "   Ошибок · " +
+        r.failed +
+        ". Если это Google Drive, дождись окончания синхронизации.";
+    } catch {
+      note.hidden = false;
+      note.textContent =
+        "Не удалось выгрузить музыку. Проверь доступ к папке и свободное место.";
+    } finally {
+      busy = false;
+      count();
+    }
+  };
+}
