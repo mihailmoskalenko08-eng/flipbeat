@@ -1,0 +1,38 @@
+name: Package Flipbeat Windows preview
+on:
+  push:
+    branches: [build/flipbeat-preview-1]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare portable Electron package
+        run: |
+          set -eu
+          curl --fail --location --retry 2 -o electron.zip https://github.com/electron/electron/releases/download/v45.8.3/electron-v45.8.3-win32-x64.zip
+          echo 'ecd177071a451c969516cc945187ea1c9dcd5c95804c852081e8d36a994c7600  electron.zip' | sha256sum -c -
+          unzip -q electron.zip -d Flipbeat -x 'resources/default_app.asar' 'locales/*'
+          unzip -q electron.zip locales/en-US.pak locales/ru.pak -d Flipbeat
+          mv Flipbeat/electron.exe Flipbeat/Flipbeat.exe
+          mkdir -p Flipbeat/resources/app
+          cp app.js art.svg bridge.js index.html index.js style.css package*.json Flipbeat/resources/app/
+          npm ci --prefix Flipbeat/resources/app --ignore-scripts --omit=dev --no-audit
+          cd Flipbeat/resources/app/node_modules/lucide-static
+          mkdir ../icons-used
+          cp icons/{arrow-left,audio-lines,library,pin,sliders-horizontal,expand,x,list,layout-grid,search,plus,folder-plus,list-x,shuffle,skip-back,play,skip-forward,repeat,volume-2,volume-x,pause}.svg ../icons-used/
+          mv icons dist font sprite.svg tags.json icon-nodes.json "$RUNNER_TEMP/"
+          mv ../icons-used icons
+      - name: Validate download
+        run: |
+          zip -q -r -6 Flipbeat-Windows-x64.zip Flipbeat
+          unzip -tq Flipbeat-Windows-x64.zip
+      - name: Attach Windows ZIP to preview draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0-preview.1 Flipbeat-Windows-x64.zip
