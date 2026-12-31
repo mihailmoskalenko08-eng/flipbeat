@@ -22,12 +22,12 @@
       >
         <span>Библиотека</span>
       </button>
-      <button id="pin" data-i="pin" title="Поверх окон"></button>
       <button
         id="settings"
         data-i="sliders-horizontal"
         title="Оформление"
       ></button>
+      <button id="minimize" title="Свернуть" aria-label="Свернуть"></button>
       <button id="full" data-i="expand" title="Полный экран · F11"></button>
       <button id="close" data-i="x" title="Закрыть"></button>
     </header>
@@ -62,7 +62,13 @@
       <main>
         <article>
           <div id="sleeve">
-            <img id="art" draggable="false" src="art.svg" alt="Обложка" />
+            <img
+              id="art"
+              class="cover"
+              draggable="false"
+              src="art.svg"
+              alt="Обложка"
+            />
           </div>
           <section id="info">
             <div>

@@ -62,9 +62,8 @@ $("rows").onclick = () => view("rows");
 $("tiles").onclick = () => view("tiles");
 $("settings").onclick = () => panel.showModal();
 $("done").onclick = () => panel.close();
-for (const key of ["pin", "full", "close"])
-  $(key).onclick = async () =>
-    $("pin").classList.toggle("active", await desk.command(key));
+for (const key of ["minimize", "full", "close"])
+  $(key).onclick = () => desk.command(key);
 let tracks = [],
   current = -1,
   shuffle = false,
@@ -249,9 +248,104 @@ art.onerror = () => {
   const fallback = tracks[current]?.sticker;
   if (fallback && fallback !== art.src) art.src = fallback;
 };
-async function choose(i, start, dir = 0, axis = $("axis").value) {
+const sleeve = $("sleeve");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+let gesture = null,
+  revision = 0;
+function direction(x, y) {
+  const mode = $("axis").value;
+  return mode === "both" ? (Math.abs(x) > Math.abs(y) ? "x" : "y") : mode;
+}
+function targetIndex(d) {
+  const n = tracks.length;
+  const offset =
+    shuffle && n > 1 && d > 0 ? 1 + Math.floor(Math.random() * (n - 1)) : d;
+  return (current + offset + n) % n;
+}
+async function readArt(track) {
+  const src = await desk.cover(track.id).catch(() => null);
+  if (!src) return track.sticker;
+  const image = new Image();
+  image.src = src;
+  try {
+    await image.decode();
+    return src;
+  } catch {
+    return track.sticker;
+  }
+}
+function pose(axis, offset, size) {
+  const angle = Math.max(-10, Math.min(10, (offset / size) * 11));
+  return axis === "y"
+    ? "translateY(" + offset + "px) rotate(" + -angle * 0.55 + "deg)"
+    : "translateX(" + offset + "px) rotate(" + angle + "deg)";
+}
+function stopGesture(returnHome = true) {
+  const g = gesture;
+  if (!g) return;
+  gesture = null;
+  if (sleeve.hasPointerCapture(g.id)) sleeve.releasePointerCapture(g.id);
+  if (g.preview) {
+    const preview = g.preview;
+    if (returnHome && !reduced.matches)
+      preview.animate([{ opacity: 1 }, { opacity: 0 }], 170).onfinish = () =>
+        preview.remove();
+    else preview.remove();
+  }
+  if (returnHome && g.offset && !reduced.matches) {
+    art.animate([{ transform: art.style.transform }, { transform: "none" }], {
+      duration: 235,
+      easing: "cubic-bezier(.2,.8,.25,1.1)",
+    });
+  }
+  art.style.transform = "";
+}
+function flyOut(dir, axis, g) {
+  const rect = sleeve.getBoundingClientRect();
+  const edge =
+    axis === "x"
+      ? dir > 0
+        ? rect.right
+        : innerWidth - rect.left
+      : dir > 0
+        ? rect.bottom
+        : innerHeight - rect.top;
+  const distance = edge + rect.width * 0.2 + 60;
+  const from = g?.offset || 0;
+  const speed = Math.abs(g?.velocity || 0);
+  const old = art.cloneNode();
+  old.removeAttribute("id");
+  old.setAttribute("aria-hidden", "true");
+  old.style.zIndex = "2";
+  sleeve.append(old);
+  const ms = Math.min(
+    460,
+    Math.max(185, (distance - Math.abs(from)) / (1.1 + speed * 0.55)),
+  );
+  old.animate(
+    [
+      { transform: pose(axis, from, rect.width) },
+      { transform: pose(axis, -dir * distance, rect.width) },
+    ],
+    { duration: ms, easing: "cubic-bezier(.24,.18,.55,1)", fill: "forwards" },
+  ).onfinish = () => old.remove();
+}
+async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   const t = tracks[i];
   if (!t) return library(true);
+  const version = ++revision;
+  const animate =
+    dir &&
+    !reduced.matches &&
+    i !== current &&
+    !body.classList.contains("open") &&
+    art.style.visibility !== "hidden";
+  const startScale = swipe?.scale || 0.87;
+  const ready = swipe?.ready || readArt(t);
+  if (animate) flyOut(dir, axis, swipe);
+  stopGesture(false);
+  art.getAnimations().forEach((a) => a.cancel());
+  art.style.visibility = "hidden";
   tracks[current]?.row.classList.remove("active");
   current = i;
   t.row.classList.add("active");
@@ -259,30 +353,25 @@ async function choose(i, start, dir = 0, axis = $("axis").value) {
   $("artist").textContent = t.artist;
   audio.src = t.src;
   if (start) resume();
-  const cover = await desk.cover(t.id).catch(() => null);
-  if (i !== current) return;
-  const move = (n) =>
-    "translate" + (axis === "y" ? "Y" : "X") + "(" + n * dir * 100 + "%)";
-  if (dir) {
-    const old = art.cloneNode();
-    old.removeAttribute("id");
-    old.style.cssText =
-      "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
-    $("sleeve").append(old);
-    old.animate(
-      [{ transform: move(0) }, { transform: move(-1) }],
-      300,
-    ).onfinish = () => old.remove();
-    art.animate([{ transform: move(1) }, { transform: move(0) }], 300);
-  }
-  art.src = cover || t.sticker;
+  const src = await ready;
+  if (version !== revision) return;
+  art.src = src;
+  art.style.visibility = "";
+  if (animate)
+    art.animate(
+      [
+        {
+          transform: "scale(" + startScale + ")",
+          opacity: swipe?.preview ? 1 : 0.55,
+        },
+        { transform: "scale(1)", opacity: 1 },
+      ],
+      { duration: 355, easing: "cubic-bezier(.18,.72,.24,1)" },
+    );
 }
 function step(d, axis) {
-  const n = tracks.length;
-  if (!n) return library(true);
-  let offset =
-    shuffle && n > 1 && d > 0 ? 1 + Math.floor(Math.random() * (n - 1)) : d;
-  choose((current + offset + n) % n, true, d, axis);
+  if (!tracks.length) return library(true);
+  choose(targetIndex(d), true, d, axis);
 }
 function resume() {
   audio.play().catch((e) => {
@@ -325,29 +414,85 @@ audio.onvolumechange = () =>
   icon($("mute"), audio.muted || !audio.volume ? "volume-x" : "volume-2");
 vol.oninput();
 $("mute").onclick = () => (audio.muted = !audio.muted);
-let origin,
-  last = 0;
-const sleeve = $("sleeve");
-function direction(x, y) {
-  const a = $("axis").value;
-  return a === "both" ? (Math.abs(x) > Math.abs(y) ? "x" : "y") : a;
-}
 sleeve.onpointerdown = (e) => {
-  origin = e;
+  if (
+    e.button !== 0 ||
+    !e.isPrimary ||
+    gesture ||
+    tracks.length < 2 ||
+    art.style.visibility === "hidden"
+  )
+    return;
+  art.getAnimations().forEach((a) => a.cancel());
   sleeve.setPointerCapture(e.pointerId);
+  gesture = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    size: sleeve.clientWidth,
+    offset: 0,
+    time: e.timeStamp,
+    velocity: 0,
+  };
 };
+function moveCover(e) {
+  const g = gesture;
+  if (!g || g.id !== e.pointerId) return;
+  const dx = e.clientX - g.x,
+    dy = e.clientY - g.y;
+  if (!g.axis) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return;
+    g.axis = direction(dx, dy);
+  }
+  const offset = g.axis === "x" ? dx : dy;
+  const dt = e.timeStamp - g.time;
+  if (dt > 0) {
+    if (dt > 100 || offset !== g.offset) g.velocity = (offset - g.offset) / dt;
+    g.time = e.timeStamp;
+  }
+  g.offset = offset;
+  art.style.transform = pose(g.axis, offset, g.size);
+  const dir = -Math.sign(offset);
+  if (!dir) return;
+  if (dir !== g.dir) {
+    g.dir = dir;
+    g.index = targetIndex(dir);
+    g.preview?.remove();
+    g.preview = null;
+    const pending = (g.ready = readArt(tracks[g.index]));
+    pending.then((src) => {
+      if (gesture !== g || g.ready !== pending) return;
+      const under = (g.preview = new Image());
+      under.src = src;
+      under.alt = "";
+      under.className = "cover";
+      under.style.transform = "scale(" + g.scale + ")";
+      sleeve.insertBefore(under, art);
+    });
+  }
+  g.scale = 0.87 + 0.12 * Math.min(1, Math.abs(offset) / g.size);
+  if (g.preview) g.preview.style.transform = "scale(" + g.scale + ")";
+}
+sleeve.onpointermove = moveCover;
 sleeve.onpointerup = (e) => {
-  if (!origin) return;
-  const x = origin.clientX - e.clientX,
-    y = origin.clientY - e.clientY,
-    a = direction(x, y),
-    delta = a === "x" ? x : y;
-  origin = null;
-  if (Math.abs(delta) > 34) step(Math.sign(delta), a);
+  const g = gesture;
+  if (!g || g.id !== e.pointerId) return;
+  moveCover(e);
+  const distance = Math.abs(g.offset);
+  const flick = distance > 14 && g.velocity * Math.sign(g.offset) > 0.55;
+  if (flick || distance > Math.min(105, g.size * 0.22))
+    choose(g.index, true, g.dir, g.axis, g);
+  else stopGesture();
 };
+sleeve.onpointercancel = sleeve.onlostpointercapture = (e) => {
+  if (gesture?.id === e.pointerId) stopGesture();
+};
+window.addEventListener("blur", () => stopGesture());
+window.addEventListener("resize", () => stopGesture(false));
+let last = 0;
 sleeve.onwheel = (e) => {
   e.preventDefault();
-  if (Date.now() - last < 450) return;
+  if (gesture || Date.now() - last < 450) return;
   const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
   if (delta) {
     step(Math.sign(delta), direction(e.deltaX, e.deltaY));

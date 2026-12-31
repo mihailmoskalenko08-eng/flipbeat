@@ -30,14 +30,10 @@ app.whenReady().then(async () => {
     paths = JSON.parse(await fs.readFile(db, "utf8"));
   } catch {}
   ipcMain.handle("window", (_, cmd) => {
-    if (cmd === "pin") win.setAlwaysOnTop(!win.isAlwaysOnTop());
+    if (cmd === "minimize") win.minimize();
     if (cmd === "full") win.setFullScreen(!win.isFullScreen());
     if (cmd === "escape") win.setFullScreen(false);
-    if (cmd === "close") {
-      win.close();
-      return false;
-    }
-    return !win.isDestroyed() && win.isAlwaysOnTop();
+    if (cmd === "close") win.close();
   });
   const ext = ["mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "webm"];
   async function scan(dir, out) {
