@@ -120,7 +120,7 @@ async function drain() {
     thumbnails.unobserve(img);
     reading++;
     desk
-      .cover(Number(img.dataset.id), true)
+      .cover(img.dataset.id, true)
       .then((cover) => {
         if (cover) img.src = cover;
       })
@@ -136,11 +136,16 @@ function count() {
   $("count").textContent = busy
     ? "Загрузка… " + tracks.length
     : "Треков в библиотеке · " + tracks.length;
-  $("clear").disabled = busy || !tracks.length;
+  $("clear").disabled =
+    busy ||
+    !tracks.length ||
+    (desk.mobile && !tracks.some((t) => t.src.startsWith("blob:")));
   $("empty").hidden = !!visible || busy;
   $("empty").textContent = tracks.length
     ? "Ничего не найдено"
-    : "Добавь файлы или выбери папку с музыкой";
+    : desk.mobile
+      ? "Добавь музыку из «Файлов»"
+      : "Добавь файлы или выбери папку с музыкой";
 }
 function match(t) {
   t.row.hidden = !(t.title + " " + t.artist)
@@ -155,8 +160,7 @@ $("search").oninput = () => {
 };
 desk.listen((t) => {
   assignSticker(t);
-  const row = document.createElement("button"),
-    i = tracks.length;
+  const row = document.createElement("button");
   row.innerHTML =
     '<img alt="" draggable="false"/><span><b></b><small></small></span><small></small>';
   const img = row.querySelector("img");
@@ -164,10 +168,11 @@ desk.listen((t) => {
   img.dataset.id = t.id;
   row.querySelector("b").textContent = t.title;
   row.querySelector("small").textContent = t.artist;
-  row.lastChild.textContent = time(t.duration);
+  row.lastChild.textContent = t.duration ? time(t.duration) : "–:––";
   row.title = t.title + " · " + t.artist;
   row.onclick = () => {
     library(false);
+    const i = tracks.indexOf(t);
     if (i === current) {
       if (audio.paused) resume();
       return;
@@ -205,22 +210,85 @@ $("clear").onclick = async () => {
   if (
     busy ||
     !tracks.length ||
-    !confirm("Очистить библиотеку? Файлы останутся на компьютере.")
+    !confirm(
+      desk.mobile
+        ? "Убрать файлы iPhone из этого окна? На ПК ничего не изменится."
+        : "Очистить библиотеку? Файлы останутся на компьютере.",
+    )
   )
     return;
+  if (desk.mobile) {
+    const playing = tracks[current];
+    for (const t of tracks) {
+      if (!t.src.startsWith("blob:")) continue;
+      const img = t.row.querySelector("img");
+      thumbnails.unobserve(img);
+      pending.delete(img);
+      t.row.remove();
+      URL.revokeObjectURL(t.src);
+    }
+    tracks = tracks.filter((t) => !t.src.startsWith("blob:"));
+    current = tracks.indexOf(playing);
+    if (current < 0) {
+      revision++;
+      audio.removeAttribute("src");
+      audio.load();
+      if (tracks.length) choose(0, false);
+      else {
+        art.src = "art.svg";
+        art.style.visibility = "";
+        document.querySelector("h1").textContent = "Твоя музыка";
+        $("artist").textContent = "Выбери музыку в библиотеке";
+      }
+    }
+    await load("clear");
+    $("search").oninput();
+    return;
+  }
   await load("clear");
   for (const key of Object.keys(localStorage))
     if (key.startsWith("sticker-")) localStorage.removeItem(key);
   location.reload();
 };
+// Fade a new, opaque thumbnail over the visible stack. A quick skip starts
+// from the current composite. Finishing a fade only retires older layers.
+function fadeBackground() {
+  const wash = $("wash");
+  const layer = document.createElement("canvas");
+  const scale = Math.min(
+    1,
+    384 / Math.max(art.naturalWidth, art.naturalHeight),
+  );
+  layer.width = Math.max(1, Math.round(art.naturalWidth * scale));
+  layer.height = Math.max(1, Math.round(art.naturalHeight * scale));
+  const ctx = layer.getContext("2d");
+  ctx.fillStyle = "#111216";
+  ctx.fillRect(0, 0, layer.width, layer.height);
+  ctx.drawImage(art, 0, 0, layer.width, layer.height);
+  if (
+    !wash.childElementCount ||
+    body.dataset.bg !== "blur" ||
+    reduced.matches
+  ) {
+    wash.replaceChildren(layer);
+    return;
+  }
+  wash.append(layer);
+  layer.animate([{ opacity: 0 }, { opacity: 1 }], {
+    duration: 640,
+    easing: "cubic-bezier(.36,0,.2,1)",
+  }).onfinish = () => {
+    while (layer.previousElementSibling) layer.previousElementSibling.remove();
+  };
+}
 function tint() {
-  body.style.setProperty("--image", 'url("' + art.src + '")');
+  fadeBackground();
   const t = tracks[current];
   if (t && art.src === t.sticker) {
     body.style.setProperty("--tone", t.color);
     return;
   }
-  if (!art.src.startsWith("data:")) {
+  if (!art.src.startsWith("data:") && !art.src.startsWith("blob:")) {
     body.style.removeProperty("--tone");
     return;
   }
@@ -394,6 +462,8 @@ function fill(el) {
   el.style.setProperty("--pct", (el.value / (el.max || 100)) * 100 + "%");
 }
 audio.ontimeupdate = audio.onloadedmetadata = () => {
+  if (tracks[current] && Number.isFinite(audio.duration))
+    tracks[current].row.lastChild.textContent = time(audio.duration);
   seek.max = Number.isFinite(audio.duration) ? audio.duration : 1;
   seek.value = audio.currentTime;
   fill(seek);
@@ -500,7 +570,7 @@ sleeve.onwheel = (e) => {
   }
 };
 onkeydown = (e) => {
-  if (panel.open) return;
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     if (body.classList.contains("open")) library(false);
     else desk.command("escape");
@@ -517,6 +587,7 @@ onkeydown = (e) => {
   if (e.key === "ArrowRight") step(1);
   if (e.key === "ArrowLeft") step(-1);
 };
+if (art.complete && art.naturalWidth && !$("wash").childElementCount) tint();
 desk.sticker().then((svg) => {
   for (const color of palette) {
     const url =
@@ -526,3 +597,89 @@ desk.sticker().then((svg) => {
   }
   load();
 });
+
+// Local sharing is opt-in and ends on disconnect or when the window closes.
+const pair = $("pair");
+let shared = null;
+function renderShare({ session, addresses }) {
+  shared = session;
+  $("network").replaceChildren(
+    ...addresses.map((n) => new Option(n.name + " · " + n.address, n.address)),
+  );
+  $("networkLabel").hidden = !!session || !addresses.length;
+  $("copyLink").hidden = $("qr").hidden = !session;
+  $("qr").src = session?.qr || "icon.png";
+  $("phone").classList.toggle("active", !!session);
+  $("pairToggle").textContent = session
+    ? "Отключить доступ"
+    : "Включить доступ";
+  $("pairToggle").disabled = !session && !addresses.length;
+  $("pairStatus").textContent = session
+    ? "Доступ включён · " + session.address
+    : addresses.length
+      ? ""
+      : "Подключись к домашней сети Wi-Fi или Ethernet.";
+}
+$("phone").onclick = async () => {
+  renderShare(await desk.phone("status"));
+  pair.showModal();
+};
+$("pairClose").onclick = () => pair.close();
+$("pairToggle").onclick = async () => {
+  $("pairToggle").disabled = true;
+  try {
+    renderShare(
+      await desk.phone(shared ? "stop" : "start", $("network").value),
+    );
+  } catch {
+    $("pairStatus").textContent =
+      "Не удалось открыть порт 48652. Проверь сеть или выбери другой адаптер.";
+    $("pairToggle").disabled = false;
+  }
+};
+$("copyLink").onclick = async () => {
+  if (!shared) return;
+  try {
+    await navigator.clipboard.writeText(shared.url);
+    $("pairStatus").textContent = "Ссылка скопирована";
+  } catch {
+    $("pairStatus").textContent = shared.url;
+  }
+};
+
+const stream = $("stream");
+$("cloud").onclick = () => {
+  $("linkStatus").textContent = "";
+  stream.showModal();
+};
+$("streamClose").onclick = () => stream.close();
+stream.onclose = () => $("widget").replaceChildren();
+$("linkForm").onsubmit = (e) => {
+  e.preventDefault();
+  const value = $("link").value.trim();
+  const canonical =
+    /^https:\/\/(?:www\.|m\.)?soundcloud\.com\/([a-z0-9_-]+\/(?:sets\/)?[a-z0-9_-]+)\/?(?:[?#].*)?$/i.exec(
+      value,
+    );
+  if (!canonical) {
+    $("linkStatus").textContent =
+      "Нужна полная ссылка soundcloud.com/автор/трек или soundcloud.com/автор/sets/плейлист.";
+    return;
+  }
+  const url = "https://soundcloud.com/" + canonical[1];
+  const widget = document.createElement("iframe");
+  widget.title = "SoundCloud";
+  widget.height = canonical[1].includes("/sets/") ? 350 : 166;
+  widget.referrerPolicy = "no-referrer";
+  widget.src =
+    "https://w.soundcloud.com/player/?" +
+    new URLSearchParams({
+      url,
+      auto_play: "false",
+      show_comments: "false",
+      show_user: "true",
+    });
+  audio.pause();
+  $("linkStatus").textContent = "";
+  $("widget").replaceChildren(widget);
+};

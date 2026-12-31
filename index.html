@@ -2,18 +2,23 @@
 <html lang="ru">
   <meta charset="utf-8" /><meta
     name="viewport"
-    content="width=device-width,initial-scale=1"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
   />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'"
+    content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://w.soundcloud.com; style-src 'self' 'unsafe-inline'; object-src 'none'"
   />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#24252a" />
+  <link rel="icon" href="icon.png" />
+  <link rel="apple-touch-icon" href="touch.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>Flipbeat</title
   ><link rel="stylesheet" href="style.css" />
   <body>
-    <div id="back"></div>
+    <div id="back" aria-hidden="true"><div id="wash"></div></div>
     <header>
-      <strong><i data-i="audio-lines"></i>Flipbeat</strong>
+      <strong><img src="icon.png" width="28" alt="" />Flipbeat</strong>
       <button
         id="library"
         data-i="library"
@@ -52,6 +57,12 @@
           <button id="files" data-i="plus">Файлы</button>
           <button id="folder" data-i="folder-plus">Папка</button>
         </section>
+        <section class="sources">
+          <button id="phone">iPhone</button>
+          <button id="cloud">SoundCloud</button>
+          <button id="refresh" hidden>Обновить с ПК</button>
+        </section>
+        <small id="notice" hidden role="status"></small>
         <div id="list"></div>
         <p id="empty"></p>
         <section class="foot">
@@ -137,7 +148,52 @@
       >
       <p>Тяни обложку мышью или крути колесо над ней.</p>
     </dialog>
-    <audio></audio>
+    <dialog id="pair">
+      <section>
+        <h2>Flipbeat на iPhone</h2>
+        <button id="pairClose" title="Закрыть" data-i="x"></button>
+      </section>
+      <p>
+        Подключи iPhone к тому же Wi-Fi и открой QR-код камерой. Оставь Flipbeat
+        на компьютере открытым.
+      </p>
+      <p>
+        Только для доверенной сети. Соединение по HTTP без шифрования. По ссылке
+        доступны все треки из библиотеки до отключения доступа.
+      </p>
+      <label id="networkLabel"
+        >Сеть компьютера<select id="network"></select
+      ></label>
+      <img id="qr" hidden alt="Открыть Flipbeat на телефоне" />
+      <button id="copyLink" hidden>Скопировать ссылку</button>
+      <p id="pairStatus" role="status"></p>
+      <button id="pairToggle" class="primary">Включить доступ</button>
+    </dialog>
+    <dialog id="stream">
+      <section>
+        <h2>SoundCloud</h2>
+        <button id="streamClose" title="Закрыть" data-i="x"></button>
+      </section>
+      <p>
+        Вставь публичную ссылку на трек или плейлист с разрешённым встраиванием.
+        Музыка играет в официальном плеере SoundCloud, пока это окно открыто.
+      </p>
+      <form id="linkForm">
+        <input
+          type="url"
+          id="link"
+          required
+          aria-label="Ссылка на SoundCloud"
+          placeholder="https://soundcloud.com/…"
+          autocomplete="off"
+        />
+        <button class="primary">Открыть в плеере</button>
+      </form>
+      <p id="linkStatus" role="status"></p>
+      <div id="widget"></div>
+    </dialog>
+    <audio playsinline></audio>
+    <script src="mobile.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

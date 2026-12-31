@@ -1,0 +1,12 @@
+{
+  "name": "Flipbeat",
+  "short_name": "Flipbeat",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#111216",
+  "theme_color": "#24252a",
+  "icons": [
+    { "src": "icon.png", "type": "image/png", "sizes": "256x256" },
+    { "src": "touch.png", "type": "image/png", "sizes": "180x180" }
+  ]
+}

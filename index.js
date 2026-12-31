@@ -5,6 +5,7 @@ const {
   dialog,
   nativeImage,
 } = require("electron");
+const { createShare } = require("./share.js");
 const fs = require("node:fs/promises"),
   path = require("node:path"),
   { pathToFileURL } = require("node:url");
@@ -12,7 +13,9 @@ app.whenReady().then(async () => {
   const { parseFile, selectCover } = await import("music-metadata");
   const sticker = await fs.readFile(path.join(__dirname, "art.svg"), "utf8");
   ipcMain.handle("sticker", () => sticker);
+  if (process.platform === "win32") app.setAppUserModelId("Flipbeat");
   const win = new BrowserWindow({
+    icon: path.join(__dirname, "icon.png"),
     width: 1150,
     height: 780,
     minWidth: 320,
@@ -25,6 +28,19 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   const db = path.join(app.getPath("userData"), "tracks.json");
+  const catalog = new Map();
+  const sharing = createShare({ catalog, cover });
+  win.on("closed", sharing.stop);
+  win.webContents.session.setPermissionRequestHandler(
+    (_wc, _permission, done) => done(false),
+  );
+  ipcMain.handle("phone", (e, action, address) => {
+    if (e.senderFrame !== win.webContents.mainFrame)
+      throw Error("Main frame required");
+    if (action === "start") return sharing.start(address);
+    if (action === "stop") sharing.stop();
+    return sharing.status();
+  });
   let paths = [];
   try {
     paths = JSON.parse(await fs.readFile(db, "utf8"));
@@ -51,6 +67,8 @@ app.whenReady().then(async () => {
   }
   ipcMain.handle("load", async (_, mode) => {
     if (mode === "clear") {
+      sharing.stop();
+      catalog.clear();
       paths = [];
       await fs.writeFile(db, "[]");
       return;
@@ -81,16 +99,18 @@ app.whenReady().then(async () => {
       const { common = {}, format = {} } = await parseFile(p, {
         skipCovers: true,
       }).catch(() => ({}));
-      win.webContents.send("track", {
+      const info = {
         id: paths.indexOf(p),
-        src: pathToFileURL(p).href,
         title: common.title || path.parse(p).name,
         artist: common.artist || "Неизвестный исполнитель",
         duration: format.duration,
-      });
+      };
+      if (ext.includes(path.extname(p).slice(1).toLowerCase()))
+        catalog.set(info.id, { ...info, file: p });
+      win.webContents.send("track", { ...info, src: pathToFileURL(p).href });
     }
   });
-  ipcMain.handle("cover", async (_, id, thumbnail) => {
+  async function cover(id, thumbnail) {
     const p = paths[id];
     if (typeof p !== "string") return;
     const { common } = await parseFile(p).catch(() => ({}));
@@ -108,6 +128,7 @@ app.whenReady().then(async () => {
       return (
         "data:" + c.format + ";base64," + Buffer.from(c.data).toString("base64")
       );
-  });
+  }
+  ipcMain.handle("cover", (_, id, thumbnail) => cover(id, thumbnail));
   win.loadFile("index.html");
 });
