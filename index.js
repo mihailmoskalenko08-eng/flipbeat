@@ -1,9 +1,17 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  nativeImage,
+} = require("electron");
 const fs = require("node:fs/promises"),
   path = require("node:path"),
   { pathToFileURL } = require("node:url");
 app.whenReady().then(async () => {
   const { parseFile, selectCover } = await import("music-metadata");
+  const sticker = await fs.readFile(path.join(__dirname, "art.svg"), "utf8");
+  ipcMain.handle("sticker", () => sticker);
   const win = new BrowserWindow({
     width: 1150,
     height: 780,
@@ -86,11 +94,20 @@ app.whenReady().then(async () => {
       });
     }
   });
-  ipcMain.handle("cover", async (_, id) => {
+  ipcMain.handle("cover", async (_, id, thumbnail) => {
     const p = paths[id];
     if (typeof p !== "string") return;
     const { common } = await parseFile(p).catch(() => ({}));
     const c = selectCover(common?.picture || []);
+    if (c && thumbnail) {
+      const image = nativeImage.createFromBuffer(Buffer.from(c.data));
+      if (image.isEmpty()) return;
+      const { width, height } = image.getSize();
+      const size = Math.min(480, Math.max(width, height));
+      return image
+        .resize(width > height ? { width: size } : { height: size })
+        .toDataURL();
+    }
     if (c)
       return (
         "data:" + c.format + ";base64," + Buffer.from(c.data).toString("base64")

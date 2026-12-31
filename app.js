@@ -6,6 +6,26 @@ const $ = (id) => document.getElementById(id),
   seek = $("seek"),
   vol = $("volume");
 function icon(el, name) {
+  const solid = {
+    play: '<path d="M6 4Q6 2 8 3L21 11Q22.5 12 21 13L8 21Q6 22 6 20Z"/>',
+    pause:
+      '<rect x="5" y="3" width="5" height="18" rx="1.3"/><rect x="14" y="3" width="5" height="18" rx="1.3"/>',
+    "skip-forward":
+      '<path d="M3 5Q3 3 5 4L16 11Q17 12 16 13L5 20Q3 21 3 19Z"/><rect x="18" y="4" width="3" height="16" rx="1"/>',
+    "skip-back":
+      '<path d="M21 5Q21 3 19 4L8 11Q7 12 8 13L19 20Q21 21 21 19Z"/><rect x="3" y="4" width="3" height="16" rx="1"/>',
+  };
+  if (solid[name]) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+      solid[name] +
+      "</svg>";
+    el.style.setProperty(
+      "--icon",
+      'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")',
+    );
+    return;
+  }
   el.style.setProperty(
     "--icon",
     'url("node_modules/lucide-static/icons/' + name + '.svg")',
@@ -14,26 +34,32 @@ function icon(el, name) {
 document.querySelectorAll("[data-i]").forEach((el) => icon(el, el.dataset.i));
 for (const id of ["bg", "style", "axis"]) {
   const el = $(id);
-  el.value = localStorage[id] || el.value;
+  const saved = localStorage.getItem(id);
+  if (Array.from(el.options).some((option) => option.value === saved))
+    el.value = saved;
   el.onchange = () => (body.dataset[id] = localStorage[id] = el.value);
   el.onchange();
 }
-const narrow = matchMedia("(max-width:759px),(max-aspect-ratio:1/1)");
+
 function library(show) {
   body.classList.toggle("open", show);
-  $("library").classList.toggle("active", show);
+  const button = $("library");
+  button.setAttribute("aria-expanded", String(show));
+  button.title = show ? "К плееру" : "Библиотека";
+  button.querySelector("span").textContent = button.title;
+  icon(button, show ? "arrow-left" : "library");
+  if (show) tracks[current]?.row.scrollIntoView({ block: "nearest" });
 }
-function resize() {
-  library(!narrow.matches && localStorage.library !== "off");
+$("library").onclick = () => library(!body.classList.contains("open"));
+function view(mode) {
+  $("list").classList.toggle("grid", mode === "tiles");
+  for (const id of ["rows", "tiles"])
+    $(id).setAttribute("aria-pressed", String(mode === id));
+  localStorage.listView = mode;
+  tracks[current]?.row.scrollIntoView({ block: "nearest" });
 }
-resize();
-narrow.onchange = resize;
-$("library").onclick = () => {
-  library(!body.classList.contains("open"));
-  if (!narrow.matches)
-    localStorage.library = body.classList.contains("open") ? "on" : "off";
-};
-$("hide").onclick = $("library").onclick;
+$("rows").onclick = () => view("rows");
+$("tiles").onclick = () => view("tiles");
 $("settings").onclick = () => panel.showModal();
 $("done").onclick = () => panel.close();
 for (const key of ["pin", "full", "close"])
@@ -47,29 +73,110 @@ const time = (t) =>
   Number.isFinite(t)
     ? Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0")
     : "0:00";
+view(localStorage.listView || "rows");
+const palette = [
+  "#fbb416",
+  "#ff5551",
+  "#408eff",
+  "#a47aff",
+  "#ff84b5",
+  "#3bd2ad",
+  "#ff803c",
+  "#c3e55a",
+];
+const stickers = new Map();
+function assignSticker(track) {
+  const key = "sticker-" + track.id;
+  let color = localStorage.getItem(key);
+  if (!stickers.has(color)) {
+    const used = new Set(
+      tracks.slice(-(tracks.length % palette.length || 1)).map((t) => t.color),
+    );
+    const options = palette.filter((c) => !used.has(c));
+    color = options[Math.floor(Math.random() * options.length)];
+    localStorage.setItem(key, color);
+  }
+  track.color = color;
+  track.sticker = stickers.get(color);
+}
+
+// Decode only visible thumbnails, with at most two file reads in flight.
+const pending = new Set();
+let reading = 0;
+const thumbnails = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      const img = entry.target;
+      if (entry.isIntersecting) pending.add(img);
+      else pending.delete(img);
+    }
+    drain();
+  },
+  { root: $("list"), rootMargin: "120px" },
+);
+async function drain() {
+  while (reading < 2 && pending.size) {
+    const img = pending.values().next().value;
+    pending.delete(img);
+    thumbnails.unobserve(img);
+    reading++;
+    desk
+      .cover(Number(img.dataset.id), true)
+      .then((cover) => {
+        if (cover) img.src = cover;
+      })
+      .catch(() => {})
+      .finally(() => {
+        reading--;
+        drain();
+      });
+  }
+}
+let visible = 0;
 function count() {
   $("count").textContent = busy
     ? "Загрузка… " + tracks.length
     : "Треков в библиотеке · " + tracks.length;
+  $("clear").disabled = busy || !tracks.length;
+  $("empty").hidden = !!visible || busy;
+  $("empty").textContent = tracks.length
+    ? "Ничего не найдено"
+    : "Добавь файлы или выбери папку с музыкой";
 }
 function match(t) {
   t.row.hidden = !(t.title + " " + t.artist)
     .toLowerCase()
     .includes($("search").value.trim().toLowerCase());
+  if (!t.row.hidden) visible++;
 }
-$("search").oninput = () => tracks.forEach(match);
+$("search").oninput = () => {
+  visible = 0;
+  tracks.forEach(match);
+  count();
+};
 desk.listen((t) => {
+  assignSticker(t);
   const row = document.createElement("button"),
     i = tracks.length;
-  row.innerHTML = "<span><b></b><small></small></span><small></small>";
+  row.innerHTML =
+    '<img alt="" draggable="false"/><span><b></b><small></small></span><small></small>';
+  const img = row.querySelector("img");
+  img.src = t.sticker;
+  img.dataset.id = t.id;
   row.querySelector("b").textContent = t.title;
   row.querySelector("small").textContent = t.artist;
   row.lastChild.textContent = time(t.duration);
+  row.title = t.title + " · " + t.artist;
   row.onclick = () => {
+    library(false);
+    if (i === current) {
+      if (audio.paused) resume();
+      return;
+    }
     choose(i, true, i < current ? -1 : 1);
-    if (narrow.matches) library(false);
   };
   $("list").append(row);
+  thumbnails.observe(img);
   t.row = row;
   tracks.push(t);
   match(t);
@@ -78,6 +185,10 @@ desk.listen((t) => {
 });
 async function load(mode) {
   if (busy) return;
+  if (mode && mode !== "clear") {
+    $("search").value = "";
+    $("search").oninput();
+  }
   busy = true;
   count();
   try {
@@ -90,8 +201,7 @@ async function load(mode) {
 }
 $("files").onclick = () => load("files");
 $("folder").onclick = () => load("folder");
-$("add").onclick = () =>
-  body.classList.contains("open") ? load("files") : library(true);
+$("add").onclick = () => load("files");
 $("clear").onclick = async () => {
   if (
     busy ||
@@ -100,10 +210,17 @@ $("clear").onclick = async () => {
   )
     return;
   await load("clear");
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith("sticker-")) localStorage.removeItem(key);
   location.reload();
 };
 function tint() {
   body.style.setProperty("--image", 'url("' + art.src + '")');
+  const t = tracks[current];
+  if (t && art.src === t.sticker) {
+    body.style.setProperty("--tone", t.color);
+    return;
+  }
   if (!art.src.startsWith("data:")) {
     body.style.removeProperty("--tone");
     return;
@@ -128,7 +245,10 @@ function tint() {
   );
 }
 art.onload = tint;
-art.onerror = () => (art.src = "art.svg");
+art.onerror = () => {
+  const fallback = tracks[current]?.sticker;
+  if (fallback && fallback !== art.src) art.src = fallback;
+};
 async function choose(i, start, dir = 0, axis = $("axis").value) {
   const t = tracks[i];
   if (!t) return library(true);
@@ -155,7 +275,7 @@ async function choose(i, start, dir = 0, axis = $("axis").value) {
     ).onfinish = () => old.remove();
     art.animate([{ transform: move(1) }, { transform: move(0) }], 300);
   }
-  art.src = cover || "art.svg";
+  art.src = cover || t.sticker;
 }
 function step(d, axis) {
   const n = tracks.length;
@@ -237,7 +357,7 @@ sleeve.onwheel = (e) => {
 onkeydown = (e) => {
   if (panel.open) return;
   if (e.key === "Escape") {
-    if (narrow.matches && body.classList.contains("open")) library(false);
+    if (body.classList.contains("open")) library(false);
     else desk.command("escape");
   }
   if (e.key === "F11") {
@@ -252,4 +372,12 @@ onkeydown = (e) => {
   if (e.key === "ArrowRight") step(1);
   if (e.key === "ArrowLeft") step(-1);
 };
-load();
+desk.sticker().then((svg) => {
+  for (const color of palette) {
+    const url =
+      "data:image/svg+xml;charset=utf-8," +
+      encodeURIComponent(svg.replace("#fbb416", color));
+    stickers.set(color, url);
+  }
+  load();
+});

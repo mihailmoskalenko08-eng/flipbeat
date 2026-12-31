@@ -14,7 +14,14 @@
     <div id="back"></div>
     <header>
       <strong><i data-i="audio-lines"></i>Flipbeat</strong>
-      <button id="library" data-i="library" title="Библиотека"></button>
+      <button
+        id="library"
+        data-i="library"
+        title="Библиотека"
+        aria-expanded="false"
+      >
+        <span>Библиотека</span>
+      </button>
       <button id="pin" data-i="pin" title="Поверх окон"></button>
       <button
         id="settings"
@@ -25,19 +32,32 @@
       <button id="close" data-i="x" title="Закрыть"></button>
     </header>
     <div id="layout">
-      <aside>
-        <section>
+      <aside aria-label="Библиотека">
+        <section class="heading">
           <h2>Библиотека</h2>
-          <button id="clear" data-i="list-x" title="Очистить список"></button
-          ><button id="hide" data-i="x" title="Скрыть"></button>
+          <div class="views">
+            <button id="rows" data-i="list" title="Список"></button>
+            <button id="tiles" data-i="layout-grid" title="Сетка"></button>
+          </div>
         </section>
         <section class="imports">
-          <button id="files" data-i="plus">Файлы</button
-          ><button id="folder" data-i="folder-plus">Папка</button>
+          <div class="find" data-i="search">
+            <input
+              id="search"
+              type="search"
+              placeholder="Найти трек или исполнителя"
+              aria-label="Поиск по библиотеке"
+            />
+          </div>
+          <button id="files" data-i="plus">Файлы</button>
+          <button id="folder" data-i="folder-plus">Папка</button>
         </section>
-        <input id="search" type="search" placeholder="Поиск по библиотеке" />
         <div id="list"></div>
-        <small id="count"></small>
+        <p id="empty"></p>
+        <section class="foot">
+          <small id="count"></small>
+          <button id="clear" data-i="list-x" title="Очистить список"></button>
+        </section>
       </aside>
       <main>
         <article>
@@ -49,7 +69,7 @@
               <h1>Твоя музыка</h1>
               <div id="artist">Добавь треки с компьютера</div>
             </div>
-            <button id="add" data-i="plus" title="Добавить музыку"></button>
+            <button id="add" data-i="plus" title="Добавить файлы"></button>
           </section>
           <input
             id="seek"
@@ -93,14 +113,13 @@
         >Фон<select id="bg">
           <option value="gradient">Градиент из обложки</option>
           <option value="blur">Размытая обложка</option>
-          <option value="dark">Тёмный</option>
+          <option value="dark">Графитовый</option>
         </select></label
       >
       <label
         >Стиль<select id="style">
           <option value="mix">Смешанный</option>
           <option value="pop">Мультяшный</option>
-          <option value="minimal">Минимализм</option>
         </select></label
       >
       <label
