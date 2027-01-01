@@ -394,7 +394,17 @@ function prepareCard(track) {
     .cover(track.id)
     .then((src) => {
       const url = src || track.sticker;
-      if (card.src !== url) card.src = url;
+      if (card.src !== url && card.src && card.isConnected) {
+        const full = new Image();
+        full.src = url;
+        full
+          .decode()
+          .catch(() => {})
+          .then(() => {
+            if (card.isConnected && !card.hasAttribute("aria-hidden"))
+              card.src = url;
+          });
+      } else if (card.src !== url) card.src = url;
       if (!card.isConnected) card.decode().catch(() => {});
     })
     .catch(() => {
@@ -454,7 +464,10 @@ function stopGesture(returnHome = true) {
   if (returnHome) warmNeighbours();
 }
 function flyOut(old, dir, axis, g) {
+  // Lift the outgoing image out of the container-query and clipping layers.
+  // Keep its decoded pixels and the exact drag angle until it clears the viewport.
   const rect = sleeve.getBoundingClientRect();
+  const size = g?.size || rect.width;
   const edge =
     axis === "x"
       ? dir > 0
@@ -463,21 +476,31 @@ function flyOut(old, dir, axis, g) {
       : dir > 0
         ? rect.bottom
         : innerHeight - rect.top;
-  const distance = edge + rect.width * 0.2 + 60;
+  const distance = edge + size * 0.23 + 60;
   const from = g?.offset || 0;
-  const speed = Math.abs(g?.velocity || 0);
+  const speed = Math.min(2, Math.abs(g?.velocity || 0));
   old.setAttribute("aria-hidden", "true");
-  old.style.zIndex = "2";
-  const ms = Math.min(
-    460,
-    Math.max(185, (distance - Math.abs(from)) / (1.1 + speed * 0.55)),
+  Object.assign(old.style, {
+    position: "fixed",
+    inset: "auto",
+    left: rect.left + "px",
+    top: rect.top + "px",
+    width: rect.width + "px",
+    height: rect.height + "px",
+    zIndex: "3",
+    transform: pose(axis, from, size),
+  });
+  body.append(old);
+  const ms = Math.max(
+    260,
+    Math.min(530, (distance - Math.abs(from)) / (1.06 + 0.35 * speed)),
   );
   old.animate(
     [
-      { transform: pose(axis, from, rect.width) },
-      { transform: pose(axis, -dir * distance, rect.width) },
+      { transform: pose(axis, from, size) },
+      { transform: pose(axis, -dir * distance, size) },
     ],
-    { duration: ms, easing: "cubic-bezier(.24,.18,.55,1)", fill: "forwards" },
+    { duration: ms, easing: "cubic-bezier(.32,.24,.62,.82)", fill: "forwards" },
   ).onfinish = () => old.remove();
 }
 function switchCard(t, dir, axis, swipe) {
@@ -519,6 +542,7 @@ function switchCard(t, dir, axis, swipe) {
 async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   const t = tracks[i];
   if (!t) return library(true);
+  cancelScrub();
   const version = ++revision;
   desk.beforeTrack?.(t);
   if (i === current) dir = 0;
@@ -528,6 +552,9 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   document.querySelector("h1").textContent = t.title;
   $("artist").textContent = t.artist;
   desk.playing?.(t);
+  seek.max = t.duration || 1;
+  paintPosition(0);
+  $("duration").textContent = time(t.duration);
   // Start both animations before awaiting IndexedDB, even on a slow FLAC read.
   switchCard(t, dir, axis, swipe);
   if (desk.source) {
@@ -575,28 +602,90 @@ $("repeat").onclick = () =>
 function fill(el) {
   el.style.setProperty("--pct", (el.value / (el.max || 100)) * 100 + "%");
 }
+let scrub = null,
+  queuedSeek = null;
+function cancelScrub() {
+  const id = scrub?.id;
+  scrub = queuedSeek = null;
+  if (id != null && seek.hasPointerCapture(id)) seek.releasePointerCapture(id);
+}
+function paintPosition(position) {
+  seek.value = position;
+  fill(seek);
+  $("elapsed").textContent = time(position);
+}
+function commitSeek(position) {
+  if (Number.isFinite(audio.duration)) {
+    audio.currentTime = Math.min(position, audio.duration);
+    queuedSeek = null;
+  } else {
+    queuedSeek = position;
+    audio.preload = "auto";
+    if (audio.src) audio.load();
+  }
+  paintPosition(position);
+}
 function bindAudio() {
   audio.onended = () => {
     if (!desk.sleepDue?.()) step(1);
   };
-  audio.onplay = () => icon($("play"), "pause");
-  audio.onpause = () => icon($("play"), "play");
+  audio.onplay = () => {
+    icon($("play"), "pause");
+    desk.session?.(true);
+  };
+  audio.onpause = () => {
+    icon($("play"), "play");
+    desk.session?.(false);
+  };
   audio.ontimeupdate = audio.onloadedmetadata = () => {
+    if (queuedSeek != null && Number.isFinite(audio.duration))
+      commitSeek(queuedSeek);
     desk.tick?.();
-    if (tracks[current] && Number.isFinite(audio.duration))
-      tracks[current].row.lastChild.textContent = time(audio.duration);
-    seek.max = Number.isFinite(audio.duration) ? audio.duration : 1;
-    seek.value = audio.currentTime;
-    fill(seek);
-    $("duration").textContent = time(audio.duration);
-    $("elapsed").textContent = time(audio.currentTime);
+    if (scrub || queuedSeek != null || audio.seeking) return;
+    const duration = Number.isFinite(audio.duration)
+      ? audio.duration
+      : tracks[current]?.duration;
+    if (tracks[current] && duration)
+      tracks[current].row.lastChild.textContent = time(duration);
+    seek.max = duration || 1;
+    paintPosition(audio.currentTime);
+    $("duration").textContent = time(duration);
   };
   audio.onvolumechange = () =>
     icon($("mute"), audio.muted || !audio.volume ? "volume-x" : "volume-2");
 }
 bindAudio();
+function dragPosition(e) {
+  const r = seek.getBoundingClientRect();
+  return (
+    Math.max(0, Math.min(1, (e.clientX - r.left - 8) / (r.width - 16))) *
+    Number(seek.max)
+  );
+}
+seek.onpointerdown = (e) => {
+  if (!e.isPrimary || e.button !== 0 || current < 0) return;
+  e.preventDefault();
+  seek.setPointerCapture(e.pointerId);
+  scrub = { id: e.pointerId };
+  desk.cancelMix?.();
+  paintPosition(dragPosition(e));
+};
+seek.onpointermove = (e) => {
+  if (scrub?.id === e.pointerId) paintPosition(dragPosition(e));
+};
+seek.onpointerup = (e) => {
+  if (scrub?.id !== e.pointerId) return;
+  scrub = null;
+  commitSeek(dragPosition(e));
+};
+seek.onpointercancel = seek.onlostpointercapture = () => {
+  if (scrub) {
+    scrub = null;
+    paintPosition(audio.currentTime);
+  }
+};
 seek.oninput = () => {
-  if (Number.isFinite(audio.duration)) audio.currentTime = +seek.value;
+  if (!scrub) commitSeek(Number(seek.value));
 };
 vol.value = localStorage.volume || 80;
 vol.oninput = () => {

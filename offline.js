@@ -825,6 +825,7 @@
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title,
+        album: t.album || "Flipbeat",
         artist: t.artist,
         artwork: [
           {
@@ -835,15 +836,46 @@
       });
     } catch {}
   }
+  function updatePosition() {
+    if (!navigator.mediaSession?.setPositionState) return;
+    const { duration, currentTime, playbackRate } = audio;
+    try {
+      if (Number.isFinite(duration) && duration > 0)
+        navigator.mediaSession.setPositionState({
+          duration,
+          playbackRate,
+          position: Math.max(0, Math.min(duration, currentTime)),
+        });
+      else navigator.mediaSession.setPositionState();
+    } catch {}
+  }
+  function session(playing) {
+    if (!("mediaSession" in navigator)) return;
+    const t = tracks[current];
+    if (playing && t) media(t, art.src);
+    updatePosition();
+    try {
+      navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+    } catch {}
+  }
   function setupMedia() {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch {}
+    document.addEventListener("visibilitychange", () => {
+      if (!audio.paused) session(true);
+    });
     if (!("mediaSession" in navigator)) return;
     for (const [key, fn] of Object.entries({
-      play: () => resume(),
+      play: () => {
+        desk.wakeAudio?.();
+        resume();
+      },
       pause: () => audio.pause(),
       previoustrack: () => step(-1),
       nexttrack: () => step(1),
       seekto: (e) => {
-        audio.currentTime = e.seekTime;
+        commitSeek(e.seekTime);
       },
     })) {
       try {
@@ -860,6 +892,8 @@
     command: () => {},
     selected,
     media,
+    session,
+    updatePosition,
     playing(t) {
       updateHeart(t);
       localStorage.setItem("fb-last", t.id);
