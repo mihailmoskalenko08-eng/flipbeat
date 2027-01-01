@@ -346,10 +346,12 @@ function tint() {
   fadeBackground();
   const t = tracks[current];
   if (t && art.src === t.sticker) {
+    desk.livePalette?.();
     body.style.setProperty("--tone", t.color);
     return;
   }
   if (!art.src.startsWith("data:") && !art.src.startsWith("blob:")) {
+    desk.livePalette?.();
     body.style.removeProperty("--tone");
     return;
   }
@@ -366,6 +368,7 @@ function tint() {
     rgb.forEach((v, j) => (sums[j] += v * w));
     total += w;
   }
+  desk.livePalette?.(sums.map((v) => v / total));
   const scale = Math.min(2, 170 / Math.max(...sums.map((v) => v / total)));
   body.style.setProperty(
     "--tone",
@@ -378,6 +381,7 @@ art.onerror = () => {
   if (fallback && fallback !== art.src) art.src = fallback;
 };
 const sleeve = $("sleeve");
+const cardTempo = body.classList.contains("offline") ? 1.18 : 1;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 let gesture = null,
   revision = 0;
@@ -484,7 +488,7 @@ function stopGesture(returnHome = true) {
   }
   if (returnHome && g.offset && !reduced.matches) {
     art.animate([{ transform: art.style.transform }, { transform: "none" }], {
-      duration: 235,
+      duration: 235 * cardTempo,
       easing: "cubic-bezier(.2,.8,.25,1.1)",
     });
   }
@@ -508,10 +512,12 @@ function flyOut(old, dir, axis, g) {
   const from = g?.offset || 0;
   const speed = Math.max(0, -dir * (g?.velocity || 0));
   const remaining = Math.max(0, distance - Math.abs(from));
-  const ms = Math.max(
-    245,
-    Math.min(510, remaining / (0.84 + 0.32 * Math.min(2, speed))),
-  );
+  const ms =
+    cardTempo *
+    Math.max(
+      245,
+      Math.min(510, remaining / (0.84 + 0.32 * Math.min(2, speed))),
+    );
   const slope = Math.min(
     1.8,
     Math.max(0.5, (speed * ms) / Math.max(1, remaining)),
@@ -560,7 +566,10 @@ function switchCard(t, dir, axis, swipe) {
         { transform: "scale(" + (swipe?.scale || 0.87) + ")" },
         { transform: "scale(1)" },
       ],
-      { duration: revealed ? 220 : 330, easing: "cubic-bezier(.18,.72,.24,1)" },
+      {
+        duration: (revealed ? 220 : 330) * cardTempo,
+        easing: "cubic-bezier(.18,.72,.24,1)",
+      },
     );
   } else old.remove();
   let painted;

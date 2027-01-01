@@ -75,9 +75,72 @@
     bg.value = localStorage["fb-motion"] === "soft" ? "soft" : "motion";
     bg.onchange();
   }
+  // Pair each sticker with neighbouring hues, avoiding harsh red/blue pairs.
+  const companions = [
+    [6, 4],
+    [4, 6],
+    [3, 5],
+    [2, 4],
+    [3, 6],
+    [2, 7],
+    [0, 1],
+    [5, 0],
+  ];
+  const hues = palette.map((hex) =>
+    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+  );
+  function livePalette(rgb) {
+    const back = $("back");
+    const prior = back.querySelector(".cloud:last-child");
+    if (!["motion", "soft"].includes(body.dataset.bg)) {
+      back.querySelectorAll(".cloud").forEach((el) => el.remove());
+      return;
+    }
+    let index = palette.indexOf(tracks[current]?.color);
+    if (rgb && Math.max(...rgb) - Math.min(...rgb) > 18) {
+      // Compare colour direction independently of brightness.
+      const normal = (v) => {
+        const d = v.map((x) => x - Math.min(...v));
+        return d.map((x) => x / Math.hypot(...d));
+      };
+      const target = normal(rgb);
+      const scores = hues.map((v) =>
+        normal(v).reduce((sum, x, i) => sum + x * target[i], 0),
+      );
+      index = scores.indexOf(Math.max(...scores));
+    }
+    if (index < 0) index = 0;
+    if (prior?.dataset.tint === palette[index]) return;
+    const cloud = document.createElement("div");
+    cloud.className = "cloud";
+    cloud.dataset.tint = palette[index];
+    const [second, third] = companions[index];
+    cloud.style.setProperty("--mist", palette[index]);
+    cloud.style.setProperty("--glow", palette[second]);
+    cloud.style.setProperty("--bloom", palette[third]);
+    back.append(cloud);
+
+    if (!reduced.matches)
+      for (const a of cloud.getAnimations({ subtree: true }))
+        if (a.animationName) a.startTime = 0;
+    if (!prior) return;
+    for (const old of back.querySelectorAll(".cloud"))
+      if (old !== cloud && old !== prior) old.remove();
+    if (reduced.matches) {
+      prior.remove();
+      return;
+    }
+    cloud.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 680,
+      easing: "ease-in-out",
+    }).onfinish = () => prior.remove();
+  }
+  desk.livePalette = livePalette;
+  livePalette();
   bg.addEventListener("change", () => {
     localStorage["fb-motion"] = bg.value;
     if (art.naturalWidth) tint();
+    else livePalette();
   });
   function setting(id, title, name, handler) {
     const b = document.createElement("button");
@@ -357,7 +420,7 @@
             { transform: "translateX(" + direction * 42 + "px)", opacity: 0.4 },
             { transform: "none", opacity: 1 },
           ],
-          { duration: 220, easing: "ease-out" },
+          { duration: 265, easing: "ease-out" },
         );
     }
   };
@@ -411,7 +474,7 @@
   function colorMascot() {
     const options = palette.filter((c) => c !== localStorage["fb-mascot"]);
     const color = options[Math.floor(Math.random() * options.length)];
-    mascot.style.color = color;
+    $("mascotStage").style.color = color;
     localStorage["fb-mascot"] = color;
   }
   profile.onkeydown = (e) => {

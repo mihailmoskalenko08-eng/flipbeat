@@ -356,20 +356,20 @@
 }
 
 /* Static gradients on two independent compositor layers. */
-.offline[data-bg="motion"] #back {
-  background: #49353e;
-  --mist: #ffa34d;
-  --glow: #ec86ab;
-  --bloom: #9c69dd;
+.offline #back .cloud {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--mist) 25%, #151321);
 }
-.offline[data-bg="soft"] #back {
-  background: #182831;
-  --mist: #63dcc0;
-  --glow: #cab0f2;
-  --bloom: #397a73;
+.offline[data-bg="soft"] .cloud {
+  --soft: #151621;
 }
-.offline:is([data-bg="motion"], [data-bg="soft"]) #back::before,
-.offline:is([data-bg="motion"], [data-bg="soft"]) #back::after {
+.offline[data-bg="soft"] #back .cloud {
+  background: color-mix(in srgb, var(--mist) 12%, var(--soft));
+}
+.cloud::before,
+.cloud::after {
   content: "";
   position: absolute;
   inset: auto;
@@ -384,7 +384,7 @@
   opacity: 0.67;
   animation: orbit 24s linear infinite;
 }
-.offline:is([data-bg="motion"], [data-bg="soft"]) #back::after {
+.cloud::after {
   background: radial-gradient(
     ellipse 56% 23% at 44% 34%,
     var(--bloom),
@@ -394,12 +394,13 @@
     orbit 17s linear infinite reverse,
     breathe 9s ease-in-out infinite alternate;
 }
-.offline[data-bg="soft"] #back::before {
+.offline[data-bg="soft"] .cloud::before {
   opacity: 0.44;
   animation-duration: 36s;
 }
-.offline[data-bg="soft"] #back::after {
+.offline[data-bg="soft"] .cloud::after {
   animation-duration: 27s, 13s;
+  --bloom: color-mix(in srgb, var(--glow) 45%, var(--soft));
 }
 .offline.open:is([data-bg="motion"], [data-bg="soft"]) #back {
   opacity: 0.38;
@@ -420,8 +421,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .offline:is([data-bg="motion"], [data-bg="soft"]) #back::before,
-  .offline:is([data-bg="motion"], [data-bg="soft"]) #back::after {
+  .cloud::before,
+  .cloud::after {
     animation: none;
   }
 }
@@ -739,6 +740,7 @@
   color: #cfd8c9;
 }
 #miniTrack {
+  transition: transform 180ms ease-out;
   touch-action: pan-y;
   height: 100%;
   flex: 1;
@@ -846,9 +848,20 @@
   display: grid;
   place-items: center;
   position: relative;
-  perspective: 520px;
+
   overflow: clip;
   margin-top: 14px;
+}
+/* The faces project to zero width twice per turn. Keep a solid spine
+   behind the rotating layers, even when WebKit flattens them. */
+#mascotStage:before {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 118px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 69%, black);
+  transform: rotate(-8deg);
 }
 #mascotStage:after {
   content: "";
