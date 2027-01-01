@@ -12,9 +12,14 @@ function put(name, data) {
 }
 const html = read("index.html")
   .replace('src="mobile.js"', 'src="offline.js"')
+  .replace(
+    'src="app.js"></script>',
+    'src="app.js"></script><script src="equalizer.js"></script>',
+  )
   .replace("Добавь треки с компьютера", "Добавь музыку из «Файлов»");
 put("index.html", html);
 put("style.css", read("style.css") + "\n" + read("web/offline.css"));
+put("equalizer.js", read("web/equalizer.js"));
 put("offline.js", read("web/offline.js"));
 for (const file of ["app.js", "tags.js", "icon.png", "art.svg", "touch.png"])
   put(file, fs.readFileSync(file));
@@ -50,6 +55,9 @@ for (const name of [
   "trash-2",
   "list-music",
   "circle-help",
+  "arrow-down-up",
+  "rotate-ccw",
+  "audio-lines",
 ]) {
   const file = "node_modules/lucide-static/icons/" + name + ".svg";
   put(file, read(file));

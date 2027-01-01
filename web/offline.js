@@ -321,14 +321,14 @@
     });
   }
   let pendingAudio;
-  function read(store, id) {
+  function read(store, id, playback = false) {
     return new Promise((resolve, reject) => {
       // A second swipe supersedes any unfinished audio read. Keep artwork
       // requests and imports independent, and release the large result promptly.
-      if (store === "audio" && pendingAudio?.readyState === "pending")
+      if (playback && pendingAudio?.readyState === "pending")
         pendingAudio.transaction.abort();
       const r = db.transaction(store).objectStore(store).get(id);
-      if (store === "audio") pendingAudio = r;
+      if (playback) pendingAudio = r;
       r.onsuccess = r.onerror = () => {
         if (pendingAudio === r) pendingAudio = null;
         if (r.error) reject(r.error);
@@ -337,7 +337,7 @@
     });
   }
   async function source(id) {
-    const bytes = await read("audio", id);
+    const bytes = await read("audio", id, true);
     if (!bytes) throw Error("Missing audio");
     return URL.createObjectURL(
       new Blob([bytes], { type: records.get(id).type }),
@@ -353,11 +353,183 @@
     return record.url;
   }
   function add(record) {
-    const { id, artist, title, duration } = record;
+    const { id, artist, title, duration, album, genre, created } = record;
     if (records.has(id)) return;
     records.set(id, record);
-    onTrack({ id, artist, title, duration, src: "" });
+    onTrack({ id, artist, title, duration, album, genre, created, src: "" });
   }
+  function libraryTags(common) {
+    return {
+      album: common.album?.trim() || "",
+      genre: common.genres?.find((g) => g.trim())?.trim() || "",
+    };
+  }
+
+  // Older libraries only saved artist and title. Update just the catalog,
+  // never the audio, cached object URLs, artwork, or a deleted record.
+  function saveTags(id, tags) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("tracks", "readwrite");
+      const store = tx.objectStore("tracks");
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result) store.put({ ...request.result, ...tags }, id);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  let scanning = false;
+  const needsTags = () => sortKey === "album" || sortKey === "genre";
+  async function scanTags() {
+    if (scanning || !needsTags()) return;
+    const missing = tracks.filter((t) => t.genre === undefined);
+    if (!missing.length) return;
+    scanning = true;
+    let failed = 0;
+    try {
+      const { parseBlob } = await import("./tags.js");
+      for (const [i, track] of missing.entries()) {
+        if (!needsTags()) break;
+        // Yield between reads and give imports and playback priority.
+        do {
+          await new Promise((r) => setTimeout(r, busy || gesture ? 150 : 35));
+        } while (busy || gesture || pendingAudio || document.hidden);
+        if (!needsTags()) break;
+        status("Читаю теги · " + (i + 1) + " из " + missing.length);
+        try {
+          const { id } = track;
+          const bytes = await read("audio", id);
+          if (!bytes) throw Error("Missing audio");
+          const file = new Blob([bytes], { type: records.get(id).type });
+          const { common } = await parseBlob(file, { skipCovers: true });
+          const tags = libraryTags(common);
+          await saveTags(id, tags);
+          Object.assign(track, tags);
+        } catch {
+          failed++;
+        }
+      }
+    } catch {
+      failed = missing.length;
+    } finally {
+      scanning = false;
+      if (needsTags()) {
+        while (gesture) await new Promise((r) => setTimeout(r, 100));
+        reorder();
+      }
+      if (failed && needsTags())
+        status("Не удалось прочитать теги · " + failed);
+      else summary();
+    }
+  }
+  const sortFields = new Map([
+    ["created", "Дата добавления"],
+    ["title", "Название"],
+    ["artist", "Исполнитель"],
+    ["genre", "Жанр"],
+    ["album", "Альбом"],
+    ["duration", "Длительность"],
+  ]);
+  const collator = new Intl.Collator("ru", {
+    numeric: true,
+    sensitivity: "base",
+  });
+  const sortButton = button(
+    "sort",
+    "Сортировка",
+    "arrow-down-up",
+    document.querySelector(".views"),
+  );
+  sortButton.parentElement.prepend(sortButton);
+  let sortKey = localStorage.getItem("fb-sort");
+  if (!sortFields.has(sortKey)) sortKey = "created";
+  let descending = localStorage.getItem("fb-desc") === "true";
+  function reorder() {
+    const active = tracks[current];
+    const compare = collator.compare;
+    const sign = descending ? -1 : 1;
+    tracks.sort((a, b) => {
+      const left = a[sortKey],
+        right = b[sortKey];
+      // Keep missing fields at the end in both directions.
+      if (!!left !== !!right) return left ? -1 : 1;
+      const delta = !left
+        ? 0
+        : typeof left === "number"
+          ? left - right
+          : compare(left, right);
+      return (
+        sign * delta || compare(a.artist, b.artist) || compare(a.title, b.title)
+      );
+    });
+    current = tracks.indexOf(active);
+    const rows = document.createDocumentFragment();
+    for (const t of tracks) {
+      const tag =
+        sortKey === "genre"
+          ? t.genre || "Без жанра"
+          : sortKey === "album"
+            ? t.album || "Без альбома"
+            : "";
+      t.row.querySelector("small").textContent = tag
+        ? tag + " · " + t.artist
+        : t.artist;
+      rows.append(t.row);
+    }
+    el("list").append(rows);
+    warmNeighbours();
+  }
+  function directions() {
+    if (sortKey === "created") return ["Сначала старые", "Сначала новые"];
+    if (sortKey === "duration") return ["Сначала короче", "Сначала длиннее"];
+    return ["От А до Я", "От Я до А"];
+  }
+  function sortLibrary() {
+    const label =
+      "Сортировка · " +
+      sortFields.get(sortKey) +
+      " · " +
+      directions()[+descending];
+    sortButton.title = label;
+    sortButton.setAttribute("aria-label", label);
+    sortButton.classList.toggle("sorted", sortKey !== "created" || descending);
+    reorder();
+    void scanTags();
+  }
+  function setSort(key, reverse) {
+    sortKey = localStorage["fb-sort"] = key;
+    descending = reverse;
+    localStorage["fb-desc"] = String(reverse);
+    sortLibrary();
+    el("list").scrollTop = 0;
+  }
+  sortButton.onclick = () => {
+    sheet("Сортировка");
+    const order = document.createElement("section");
+    order.className = "order";
+    info.append(order);
+    directions().forEach((name, i) => {
+      const b = button("direction" + i, name, "", order);
+      b.textContent = name;
+      b.setAttribute("aria-pressed", String(descending === !!i));
+      b.onclick = () => {
+        setSort(sortKey, !!i);
+        info.close();
+      };
+    });
+    for (const [key, name] of sortFields) {
+      const b = option(
+        name,
+        () => {
+          setSort(key, descending);
+          info.close();
+        },
+        key === sortKey ? "check" : "",
+      );
+      b.setAttribute("aria-pressed", String(key === sortKey));
+    }
+  };
   function restore() {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("tracks");
@@ -454,6 +626,7 @@
             item.title = common.title || item.title;
             item.artist = common.artist || item.artist;
             item.duration = format.duration;
+            Object.assign(item, libraryTags(common));
             const pic = tags.selectCover(common.picture || []);
             if (pic) {
               picture = new Uint8Array(pic.data);
@@ -532,13 +705,18 @@
     cover,
     source,
     async load(mode, files) {
-      if (mode === "files") return importFiles(files);
+      if (mode === "files") {
+        await importFiles(files);
+        sortLibrary();
+        return;
+      }
       if (mode) return;
       change("all");
       setupMedia();
       try {
         await open();
         await restore();
+        sortLibrary();
         summary();
       } catch {
         lastMessage =
