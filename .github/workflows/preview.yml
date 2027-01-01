@@ -1,0 +1,65 @@
+name: Package and test Flipbeat Preview 4
+on:
+  push:
+    branches: [build/flipbeat-preview-4]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Package offline transfer update from verified Preview 3
+        run: |
+          set -eu
+          curl --fail --location --retry 3 -o previous.zip https://github.com/mihailmoskalenko08-eng/flipbeat/releases/download/v1.0.0-preview.3/Flipbeat-Windows-x64.zip
+          echo 'a97201dc65913d4f26f5c4a5159547276243cad25491f7c904d3cc4d0adf6221  previous.zip' | sha256sum -c -
+          node --test test/export.test.js
+          mv previous.zip Flipbeat-Windows-x64.zip
+          mkdir -p Flipbeat/resources/app
+          cp app.js index.html index.js style.css bridge.js export.js package.json Flipbeat/resources/app/
+          zip -rq -9 Flipbeat-Windows-x64.zip Flipbeat
+          unzip -tq Flipbeat-Windows-x64.zip
+          sha256sum Flipbeat-Windows-x64.zip
+      - name: Attach Windows ZIP to Preview 4 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0-preview.4 Flipbeat-Windows-x64.zip
+  windows:
+    runs-on: windows-latest
+    needs: package
+    permissions:
+      contents: write
+    timeout-minutes: 8
+    steps:
+      - name: Check that Windows opens the player from the packaged ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v1.0.0-preview.4 --pattern Flipbeat-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP unavailable' }
+          Expand-Archive -LiteralPath Flipbeat-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/Flipbeat test"
+          $exe = "$env:RUNNER_TEMP/Flipbeat test/Flipbeat/Flipbeat.exe"
+          $player = Start-Process -FilePath $exe -PassThru
+          try {
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $player.Refresh()
+              if ($player.HasExited) {throw "Player closed ($($player.ExitCode))"}
+              if ($player.MainWindowTitle -eq 'Flipbeat' -and $player.Responding) {break}
+            }
+            if ($player.MainWindowTitle -ne 'Flipbeat' -or !$player.Responding) {throw 'Window did not respond'}
+            Write-Host 'Flipbeat window opened and responded on Windows.'
+          } finally {
+            if (!$player.HasExited) { [void]$player.CloseMainWindow() }
+          }
