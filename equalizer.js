@@ -515,13 +515,25 @@
       btn.querySelector("b").textContent = t.title;
       btn.querySelector("small").textContent = t.artist;
       const img = btn.querySelector("img");
-      img.src = t.sticker;
-      desk
-        .cover(t.id, true)
-        .then((url) => {
-          if (url && miniSong === t) img.src = url;
-        })
-        .catch(() => {});
+      // Use the already prepared player image. Do not show the sticker for a
+      // real cover just because its separate library thumbnail is still cold.
+      if (!desk.hasArtwork(t.id)) img.src = t.sticker;
+      else if (art.src && art.src !== t.sticker) img.src = art.src;
+      else {
+        img.removeAttribute("src");
+        const image = new Image();
+        image.onload = () => {
+          if (miniSong === t) img.src = image.src;
+        };
+        desk
+          .cover(t.id, true)
+          .then((url) => {
+            if (url && miniSong === t) image.src = url;
+          })
+          .catch(() => {
+            if (miniSong === t) img.src = t.sticker;
+          });
+      }
     }
     if (miniPaused !== audio.paused) {
       miniPaused = audio.paused;
