@@ -45,17 +45,7 @@ if (!window.desk) {
       );
     }
   }
-  async function importFiles() {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.accept = "audio/*,.mp3,.flac,.wav,.m4a,.ogg,.opus,.aac";
-    const chosen = await new Promise((resolve) => {
-      input.onchange = () => resolve(Array.from(input.files));
-      input.oncancel = () => resolve([]);
-      input.click();
-    });
-    if (!chosen.length) return;
+  async function importFiles(chosen) {
     const tags = await import("./tags.js").catch(() => null);
     for (const file of chosen) {
       const id = "file-" + local.size;
@@ -93,7 +83,7 @@ if (!window.desk) {
     listen: (fn) => {
       onTrack = fn;
     },
-    async load(mode) {
+    async load(mode, files) {
       if (mode === "clear") {
         for (const cover of local.values())
           if (cover) URL.revokeObjectURL(cover);
@@ -101,7 +91,7 @@ if (!window.desk) {
         counts();
         return;
       }
-      if (mode === "files") return importFiles();
+      if (mode === "files") return importFiles(files);
       await sync();
     },
     async cover(id, thumb) {

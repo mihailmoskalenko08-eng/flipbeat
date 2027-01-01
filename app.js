@@ -190,25 +190,50 @@ desk.listen((t) => {
   count();
   if (current === -1) choose(0, false);
 });
-async function load(mode) {
-  if (busy) return;
+const pendingImports = [];
+async function load(mode, files) {
+  if (busy) {
+    if (files?.length) pendingImports.push(files);
+    return;
+  }
   if (mode && mode !== "clear") {
     $("search").value = "";
     $("search").oninput();
   }
   busy = true;
-  count();
   try {
-    await desk.load(mode);
+    count();
+    await desk.load(mode, files);
   } catch {
     alert("Ошибка чтения библиотеки");
+  } finally {
+    busy = false;
+    count();
+    if (pendingImports.length) void load("files", pendingImports.shift());
   }
-  busy = false;
-  count();
 }
-$("files").onclick = () => load("files");
+if (desk.mobile) {
+  // iOS may dismiss the picker without firing change or cancel. Opening it
+  // must never acquire the library lock or wait for a dismissal event.
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.multiple = true;
+  picker.accept =
+    "audio/*,.mp3,.flac,.wav,.m4a,.ogg,.opus,.aac,.webm,.aif,.aiff";
+  picker.hidden = true;
+  body.append(picker);
+  picker.onchange = () => {
+    const files = Array.from(picker.files);
+    if (files.length) void load("files", files);
+  };
+  $("files").onclick = $("add").onclick = () => {
+    picker.value = "";
+    picker.click();
+  };
+} else {
+  $("files").onclick = $("add").onclick = () => load("files");
+}
 $("folder").onclick = () => load("folder");
-$("add").onclick = () => load("files");
 $("clear").onclick = async () => {
   if (
     busy ||
