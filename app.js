@@ -218,8 +218,8 @@ if (desk.mobile) {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept =
-    "audio/*,.mp3,.flac,.wav,.m4a,.ogg,.opus,.aac,.webm,.aif,.aiff";
+  // Leave accept unset: iOS Files can grey out FLAC from Google Drive
+  // when the provider describes it as a generic document. Filter after selection.
   picker.hidden = true;
   body.append(picker);
   picker.onchange = () => {

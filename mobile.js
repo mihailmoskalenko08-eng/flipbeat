@@ -47,7 +47,16 @@ if (!window.desk) {
   }
   async function importFiles(chosen) {
     const tags = await import("./tags.js").catch(() => null);
-    for (const file of chosen) {
+    for (const original of chosen) {
+      if (
+        !original.type.startsWith("audio/") &&
+        !/\.(mp3|flac|wav|m4a|ogg|opus|aac|webm|aiff?)$/i.test(original.name)
+      )
+        continue;
+      const file =
+        /\.flac$/i.test(original.name) && original.type !== "audio/flac"
+          ? new File([original], original.name, { type: "audio/flac" })
+          : original;
       const id = "file-" + local.size;
       let title = file.name.replace(/\.[^.]+$/, ""),
         artist = "На телефоне",
