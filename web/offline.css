@@ -434,6 +434,13 @@
     gap: 5px;
   }
 }
+#buildId {
+  display: block;
+  margin-top: 12px;
+  text-align: center;
+  color: #ffffff99;
+  font-size: 11px;
+}
 .offline .settingsPanel {
   padding: 18px 20px;
 }

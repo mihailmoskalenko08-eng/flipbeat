@@ -10,6 +10,9 @@ self.addEventListener("install", (event) => {
       await cache.addAll(
         [...urls].map((url) => new Request(url, { cache: "reload" })),
       );
+      // Switch only after the complete shell is cached. Existing windows keep
+      // playing and get the new document on their next launch.
+      await self.skipWaiting();
     })(),
   );
 });

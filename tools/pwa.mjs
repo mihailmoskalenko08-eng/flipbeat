@@ -91,13 +91,25 @@ const files = fs
   .filter((f) => fs.statSync(path.join(out, f)).isFile())
   .map((f) => f.replaceAll("\\", "/"))
   .sort();
-const hash = createHash("sha256").update(read("web/worker.js"));
+const hash = createHash("sha256")
+  .update(read("web/worker.js"))
+  .update(read("tools/pwa.mjs"));
 for (const f of files)
   hash.update(f).update(fs.readFileSync(path.join(out, f)));
+const revision = hash.digest("hex").slice(0, 16);
+put(
+  "index.html",
+  html.replace(
+    "</dialog>",
+    '<small id="buildId">Flipbeat · ' +
+      revision.slice(0, 6) +
+      "</small></dialog>",
+  ),
+);
 put(
   "sw.js",
   read("web/worker.js")
-    .replace("__REVISION__", hash.digest("hex").slice(0, 16))
+    .replace("__REVISION__", revision)
     .replace("__FILES__", JSON.stringify(files)),
 );
 put(".nojekyll", "");

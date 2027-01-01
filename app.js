@@ -630,7 +630,40 @@ function switchCard(t, dir, axis, swipe) {
   };
   next.onload = paint;
   if (next.complete) paint();
-  warmNeighbours();
+  // Keep speculative FLAC reads and image decoding out of the gesture.
+  clearTimeout(warmTimer);
+  if (
+    flight &&
+    flight.playState !== "idle" &&
+    flight.playState !== "finished"
+  ) {
+    const warm = () => {
+      if (art === next) warmNeighbours();
+    };
+    flight.finished.then(warm, warm);
+  } else warmNeighbours();
+  return flight;
+}
+// WebKit can block presentation while opening a new FLAC. Fetch its Blob
+// in the worker, but hand it to the media element after the visible slide.
+function waitForSlide(flight) {
+  if (
+    !flight ||
+    document.hidden ||
+    flight.playState === "finished" ||
+    flight.playState === "idle"
+  )
+    return;
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 500);
+    document.addEventListener("visibilitychange", done);
+    flight.finished.then(done, done);
+  });
 }
 async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   const t = tracks[i];
@@ -649,12 +682,18 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   paintPosition(0);
   $("duration").textContent = time(t.duration);
   // Start both animations before awaiting IndexedDB, even on a slow FLAC read.
-  switchCard(t, dir, axis, swipe);
+  const flight = switchCard(t, dir, axis, swipe);
   if (desk.source) {
     if (desk.promote?.(t)) return;
     audio.pause();
     try {
       const url = await desk.source(t.id);
+      if (
+        version === revision &&
+        flight &&
+        (swipe || flight === desk.miniFlight)
+      )
+        await waitForSlide(flight);
       if (version !== revision) {
         URL.revokeObjectURL(url);
         return;

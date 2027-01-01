@@ -902,6 +902,7 @@
       onTrack = fn;
     },
     sticker: () => fetch("./art.svg").then((r) => r.text()),
+    hasArtwork: (id) => !!records.get(id)?.pictureType,
     cover,
     source,
     preload,
