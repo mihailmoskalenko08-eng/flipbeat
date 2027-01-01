@@ -152,7 +152,7 @@
       "На ПК выгрузи музыку в папку Google Drive и дождись синхронизации. На iPhone установи Google Drive, войди в тот же аккаунт и включи его в «Файлах» → «Обзор» → «…» → «Изменить».",
     );
     line(
-      "Здесь нажми «Файлы», выбери треки и дождись импорта. Для новых песен повтори выбор. Совпадающие файлы пропускаются.",
+      "Нажми «Файлы». Если iPhone покажет меню, выбери «Выбрать файлы». Отметь треки и дождись импорта. Для новых песен повтори выбор. Совпадающие файлы пропускаются.",
     );
     line(
       "Музыка хранится на устройстве. Сохрани оригиналы на случай удаления веб-приложения, очистки данных или нехватки памяти. SoundCloud требует интернет.",
@@ -400,14 +400,24 @@
     for (const [i, f] of files.entries()) {
       status("Сохраняю на устройстве · " + (i + 1) + " из " + files.length);
       try {
-        const bytes = await f.arrayBuffer();
-        const type =
-          extensions[f.name.split(".").pop().toLowerCase()] || f.type;
+        const ext = f.name.split(".").pop().toLowerCase();
+        const type = Object.hasOwn(extensions, ext)
+          ? extensions[ext]
+          : f.type === "audio/x-flac"
+            ? "audio/flac"
+            : f.type;
+        // A provider can supply a blank MIME type, and Safari's codec hint
+        // isn't authoritative. Give native FLAC playback a chance.
         if (
-          !bytes.byteLength ||
           !type.startsWith("audio/") ||
-          !document.createElement("audio").canPlayType(type)
+          (type !== "audio/flac" &&
+            !document.createElement("audio").canPlayType(type))
         ) {
+          errors++;
+          continue;
+        }
+        const bytes = await f.arrayBuffer();
+        if (!bytes.byteLength) {
           errors++;
           continue;
         }
