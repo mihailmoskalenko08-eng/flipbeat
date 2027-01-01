@@ -277,7 +277,7 @@
       <div id="mascotStage" aria-hidden="true"><div id="mascot"></div></div>
     </div></div>
     <section id="mini">
-      <button id="miniTrack" aria-description="Свайп влево — следующий трек, вправо — предыдущий"><img alt="" draggable="false"><span><b></b><small></small></span><i aria-hidden="true"><i></i><i></i><i></i><i></i></i></button>
+      <button id="miniTrack" class="miniSong" aria-description="Свайп влево — следующий трек, вправо — предыдущий"><img alt="" draggable="false"><span><b></b><small></small></span><i aria-hidden="true"><i></i><i></i><i></i><i></i></i></button>
     </section>`;
   body.append(profile);
   profile.querySelectorAll("[data-i]").forEach((b) => icon(b, b.dataset.i));
@@ -372,6 +372,7 @@
   }
   $("homeClose").onclick = closeHome;
   $("homeSettings").onclick = () => panel.showModal();
+  desk.profileVisible = () => !profile.hidden;
   const mini = $("miniTrack");
   let drag = null,
     ignoreClick = false;
@@ -383,6 +384,10 @@
   mini.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || drag) return;
     ignoreClick = false;
+    $("mini")
+      .querySelectorAll("[inert]")
+      .forEach((el) => el.remove());
+    mini.getAnimations().forEach((a) => a.cancel());
     mini.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
   };
@@ -409,20 +414,37 @@
       Math.abs(dx) > Math.abs(dy) * 1.2 &&
       Math.abs(dx) > (dt < 250 ? 27 : 46);
     ignoreClick = ignoreClick || Math.hypot(dx, dy) > 8;
+    if (!swipe || tracks.length < 2) return settleMini();
+    const direction = dx < 0 ? 1 : -1;
+    const from = mini.style.transform || "translateX(0px)";
     settleMini();
-    if (swipe && tracks.length > 1) {
-      const direction = dx < 0 ? 1 : -1;
-      step(direction);
-      paintMini();
-      if (!reduced.matches)
-        mini.animate(
-          [
-            { transform: "translateX(" + direction * 42 + "px)", opacity: 0.4 },
-            { transform: "none", opacity: 1 },
-          ],
-          { duration: 265, easing: "ease-out" },
-        );
+    if (!reduced.matches) {
+      const outgoing = mini.cloneNode(true);
+      outgoing.removeAttribute("id");
+      outgoing.inert = true;
+      outgoing.setAttribute("aria-hidden", "true");
+      mini.after(outgoing);
+      const timing = { duration: 305, easing: "cubic-bezier(.22,.6,.32,1)" };
+      const exit = animateSwipe(
+        outgoing,
+        [
+          { transform: from },
+          { transform: "translateX(" + -direction * 100 + "%)" },
+        ],
+        { ...timing, fill: "forwards" },
+      );
+      exit.onfinish = exit.oncancel = () => outgoing.remove();
+      desk.miniFlight = animateSwipe(
+        mini,
+        [
+          { transform: "translateX(" + direction * 100 + "%) " + from },
+          { transform: "translateX(0%) translateX(0px)" },
+        ],
+        timing,
+      );
     }
+    step(direction);
+    paintMini();
   };
   mini.onlostpointercapture = mini.onpointercancel = (e) => {
     if (e.pointerId === drag?.id) {

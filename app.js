@@ -495,6 +495,34 @@ function stopGesture(returnHome = true) {
   art.style.transform = "";
   if (returnHome) warmNeighbours();
 }
+// A long media decode can consume an entire wall-clock animation in WebKit.
+// Drive short PWA transitions by rendered frames, bounding catch-up after stalls.
+function animateSwipe(element, frames, options) {
+  const animation = element.animate(frames, options);
+  if (!body.classList.contains("offline") || document.hidden) return animation;
+  animation.pause();
+  animation.currentTime = 0;
+  let previous,
+    elapsed = 0;
+  function advance(now) {
+    if (animation.playState === "idle" || animation.playState === "finished")
+      return;
+    elapsed += previous === undefined ? 0 : Math.min(40, now - previous);
+    previous = now;
+    if (
+      elapsed >= options.duration ||
+      !element.isConnected ||
+      document.hidden
+    ) {
+      animation.finish();
+      return;
+    }
+    animation.currentTime = elapsed;
+    requestAnimationFrame(advance);
+  }
+  requestAnimationFrame(advance);
+  return animation;
+}
 function flyOut(old, dir, axis, g) {
   // No reparenting or geometry reads at touch-up. Keep the same layer
   // under the finger and continue its existing transform past the edge.
@@ -524,7 +552,8 @@ function flyOut(old, dir, axis, g) {
   );
   old.setAttribute("aria-hidden", "true");
   old.style.zIndex = "2";
-  const animation = old.animate(
+  const animation = animateSwipe(
+    old,
     [
       { transform: pose(axis, from, size) },
       { transform: pose(axis, -dir * distance, size) },
@@ -557,11 +586,17 @@ function switchCard(t, dir, axis, swipe) {
   art.id = "art";
   art.alt = "Обложка";
   art.style.transform = "";
-  const animate = dir && !reduced.matches && !body.classList.contains("open");
+  const animate =
+    dir &&
+    !reduced.matches &&
+    !body.classList.contains("open") &&
+    !document.hidden &&
+    !desk.profileVisible?.();
   let flight;
   if (animate) {
     flight = flyOut(old, dir, axis, swipe);
-    art.animate(
+    animateSwipe(
+      art,
       [
         { transform: "scale(" + (swipe?.scale || 0.87) + ")" },
         { transform: "scale(1)" },
@@ -571,7 +606,10 @@ function switchCard(t, dir, axis, swipe) {
         easing: "cubic-bezier(.18,.72,.24,1)",
       },
     );
-  } else old.remove();
+  } else {
+    old.remove();
+    if (desk.profileVisible?.()) flight = desk.miniFlight;
+  }
   let painted;
   const paint = () => {
     if (art !== next || !next.naturalWidth || painted === next.src) return;
@@ -582,7 +620,12 @@ function switchCard(t, dir, axis, swipe) {
       desk.media?.(t, next.src);
     };
     // Canvas readback and media artwork decoding can block the swipe.
-    if (flight?.playState === "running") flight.finished.then(finish, () => {});
+    if (
+      flight &&
+      flight.playState !== "finished" &&
+      flight.playState !== "idle"
+    )
+      flight.finished.then(finish, finish);
     else finish();
   };
   next.onload = paint;

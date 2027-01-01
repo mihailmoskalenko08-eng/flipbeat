@@ -1359,9 +1359,10 @@ p {
   inset: auto;
   top: 50%;
   left: 50%;
-  width: 120vmax;
+  /* Rasterize at half size. These blurred gradients need no sharp detail. */
+  width: 60vmax;
   aspect-ratio: 1;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(2);
   background:
     radial-gradient(ellipse 43% 29% at 31% 26%, var(--mist), transparent 99%),
     radial-gradient(ellipse 32% 46% at 74% 68%, var(--glow), transparent 99%);
@@ -1391,7 +1392,7 @@ p {
 }
 @keyframes orbit {
   to {
-    transform: translate(-50%, -50%) rotate(360deg);
+    transform: translate(-50%, -50%) scale(2) rotate(360deg);
   }
 }
 @keyframes breathe {
@@ -1688,7 +1689,7 @@ p {
 }
 #ranked span:first-of-type,
 #topArtists b,
-#miniTrack span {
+.miniSong span {
   flex: 1;
   min-width: 0;
 }
@@ -1723,8 +1724,14 @@ p {
 #home #mini small {
   color: #cfd8c9;
 }
-#miniTrack {
-  transition: transform 180ms ease-out;
+.miniSong[inert] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.miniSong {
+  transition: none;
   touch-action: pan-y;
   height: 100%;
   flex: 1;
@@ -1735,7 +1742,7 @@ p {
   padding: 0 15px 0 10px;
   font-size: 14px;
 }
-#miniTrack img {
+.miniSong img {
   width: 44px;
   height: 44px;
   object-fit: cover;
@@ -1782,36 +1789,36 @@ p {
   max-width: min(590px, 100%);
   min-width: 0;
 }
-#home #miniTrack[data-dragging] {
+#home .miniSong[data-dragging] {
   transition: none;
 }
-#miniTrack > i {
+.miniSong > i {
   display: flex;
   align-items: center;
   gap: 3px;
   height: 24px;
   color: #bfeb63;
 }
-#miniTrack i i {
+.miniSong i i {
   height: 16px;
   width: 3px;
   border-radius: 4px;
   background: currentColor;
   animation: meters 0.82s ease-in-out infinite alternate;
 }
-#miniTrack i i:nth-child(2) {
+.miniSong i i:nth-child(2) {
   animation-delay: -0.6s;
   height: 22px;
 }
-#miniTrack i i:nth-child(3) {
+.miniSong i i:nth-child(3) {
   animation-delay: -0.3s;
   height: 19px;
 }
-#miniTrack i i:nth-child(4) {
+.miniSong i i:nth-child(4) {
   animation-delay: -0.8s;
   height: 13px;
 }
-#miniTrack[data-paused="true"] i i {
+.miniSong[data-paused="true"] i i {
   animation: none;
   height: 4px;
   color: #c1c7b9;
@@ -1882,7 +1889,7 @@ p {
 }
 @media (prefers-reduced-motion: reduce) {
   #mascot,
-  #miniTrack i i {
+  .miniSong i i {
     animation: none;
   }
 }
