@@ -19,6 +19,7 @@ const html = read("index.html")
   .replace("Добавь треки с компьютера", "Добавь музыку из «Файлов»");
 put("index.html", html);
 put("style.css", read("style.css") + "\n" + read("web/offline.css"));
+put("reader.js", read("web/reader.js"));
 put("equalizer.js", read("web/equalizer.js"));
 put("offline.js", read("web/offline.js"));
 for (const file of ["app.js", "tags.js", "icon.png", "art.svg", "touch.png"])
@@ -58,6 +59,11 @@ for (const name of [
   "arrow-down-up",
   "rotate-ccw",
   "audio-lines",
+  "moon",
+  "chart-column",
+  "pencil",
+  "blend",
+  "audio-waveform",
 ]) {
   const file = "node_modules/lucide-static/icons/" + name + ".svg";
   put(file, read(file));

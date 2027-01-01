@@ -66,6 +66,320 @@
   };
   $("eqClose").onclick = () => eq.close();
 
+  const { sheet, option, line, info } = desk;
+  panel.classList.add("settingsPanel");
+  const bg = $("bg");
+  bg.add(new Option("Живой градиент", "motion"));
+  if (localStorage["fb-motion"] === "yes") {
+    bg.value = "motion";
+    bg.onchange();
+  }
+  bg.addEventListener("change", () => {
+    localStorage["fb-motion"] = bg.value === "motion" ? "yes" : "no";
+    if (art.naturalWidth) tint();
+  });
+  function setting(id, title, name, handler) {
+    const b = document.createElement("button");
+    b.id = id;
+    b.className = "setting";
+    b.dataset.i = name;
+    icon(b, name);
+    b.textContent = title;
+    const state = document.createElement("small");
+    b.append(state);
+    panel.querySelector("p").before(b);
+    b.onclick = handler;
+    return state;
+  }
+  let normalize = localStorage["fb-normalize"] === "true",
+    cross = localStorage["fb-cross"] === "true";
+  function toggle(b, value) {
+    b.textContent = value ? "Вкл." : "Выкл.";
+    b.parentNode.setAttribute("aria-pressed", String(value));
+  }
+  const normState = setting(
+    "normalize",
+    "Нормализация громкости",
+    "audio-waveform",
+    () => {
+      normalize = !normalize;
+      localStorage["fb-normalize"] = normalize;
+      toggle(normState, normalize);
+      wake();
+      if (!normalize) normalGain(1);
+    },
+  );
+  const crossState = setting("cross", "Crossfade · 4 с", "blend", () => {
+    cross = !cross;
+    localStorage["fb-cross"] = cross;
+    toggle(crossState, cross);
+    wake();
+    if (!cross) stopMix();
+  });
+  toggle(normState, normalize);
+  toggle(crossState, cross);
+  let deadline = Number(localStorage["fb-sleep"]) || 0;
+  const timer = setting("sleep", "Таймер сна", "moon", () => {
+    panel.close();
+    sheet("Таймер сна");
+    for (const minutes of [5, 15, 30, 45, 60, 90]) {
+      option(minutes + " мин", () => setSleep(minutes));
+    }
+    option("Выключить", () => setSleep(0));
+  });
+  function setSleep(minutes) {
+    deadline = minutes ? Date.now() + minutes * 60000 : 0;
+    localStorage["fb-sleep"] = deadline;
+    info.close();
+    sleepDue();
+  }
+  function sleepDue() {
+    const left = Math.ceil((deadline - Date.now()) / 1000);
+    const text = left > 0 ? time(left) : "Выкл.";
+    if (timer.textContent !== text) timer.textContent = text;
+    if (!deadline || left > 0) return false;
+    desk.sleepRevision = revision;
+    deadline = 0;
+    localStorage.removeItem("fb-sleep");
+    stopMix();
+    audio.pause();
+    $("stream").close();
+    return true;
+  }
+  desk.sleepDue = sleepDue;
+  setInterval(sleepDue, 1000);
+  document.addEventListener("visibilitychange", sleepDue);
+  const stats = JSON.parse(localStorage["fb-stats"] || "{}");
+  let stamp = 0,
+    position = 0,
+    playingId,
+    dirty = false;
+  function saveStats() {
+    if (dirty) {
+      localStorage["fb-stats"] = JSON.stringify(stats);
+      dirty = false;
+    }
+  }
+  setInterval(saveStats, 10000);
+  addEventListener("pagehide", saveStats);
+  document.addEventListener("visibilitychange", saveStats);
+  function trackTime() {
+    const now = performance.now(),
+      p = audio.currentTime,
+      id = tracks[current]?.id;
+    const d = p - position;
+    if (
+      id &&
+      id === playingId &&
+      d > 0 &&
+      d <= (now - stamp) / 1000 + 0.3 &&
+      !audio.seeking
+    ) {
+      stats[id] = (stats[id] || 0) + d;
+      dirty = true;
+    }
+    playingId = id;
+    stamp = now;
+    position = p;
+  }
+  const durationText = (n) =>
+    Math.floor(n / 60) + " мин " + Math.floor(n % 60) + " с";
+  setting("statistics", "Статистика", "chart-column", () => {
+    panel.close();
+    sheet("Статистика");
+    const songs = tracks
+      .filter((t) => stats[t.id] > 0)
+      .sort((a, b) => stats[b.id] - stats[a.id]);
+    const artists = new Map();
+    for (const t of songs)
+      artists.set(t.artist, (artists.get(t.artist) || 0) + stats[t.id]);
+    line(
+      "Время прослушивания · " +
+        durationText(songs.reduce((s, t) => s + stats[t.id], 0)),
+    );
+    line("Разных треков · " + songs.length);
+    for (const [title, rows] of [
+      ["Исполнители", [...artists].sort((a, b) => b[1] - a[1])],
+      ["Треки", songs.map((t) => [t.title, stats[t.id]])],
+    ]) {
+      const h = document.createElement("h3");
+      h.textContent = title;
+      info.append(h);
+      if (!rows.length) line("Включи музыку, чтобы увидеть топ.");
+      rows
+        .slice(0, 5)
+        .forEach(([name, n], i) =>
+          line(i + 1 + ". " + name + " · " + durationText(n)),
+        );
+    }
+  }).textContent = "›";
+
+  // Two reusable media elements, independent fade envelopes, one shared EQ.
+  let spare = new Audio(),
+    bus,
+    level,
+    meter,
+    samples,
+    tailTimer,
+    incoming,
+    failedAt = -1;
+  spare.setAttribute("playsinline", "");
+  const envelopes = new Map();
+  function attach(player, ctx, input) {
+    const gain = ctx.createGain();
+    ctx.createMediaElementSource(player).connect(gain).connect(input);
+    envelopes.set(player, gain.gain);
+  }
+  function normalGain(value) {
+    if (level)
+      level.gain.setTargetAtTime(
+        value,
+        context.currentTime,
+        value < level.gain.value ? 0.08 : 0.7,
+      );
+  }
+  let energy = 0,
+    lastSample = 0;
+  function analyze() {
+    if (
+      !context ||
+      audio.paused ||
+      (!normalize && body.dataset.bg !== "motion")
+    )
+      return;
+    const now = performance.now();
+    if (now - lastSample < 160) return;
+    lastSample = now;
+    meter.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const n of samples) sum += n * n;
+    const rms = Math.sqrt(sum / samples.length);
+    if (body.dataset.bg === "motion")
+      $("back").style.setProperty("--pulse", Math.min(1, rms * 4));
+    if (!normalize || rms < 0.006) return;
+    energy = energy ? 0.88 * energy + 0.12 * rms * rms : rms * rms;
+    normalGain(Math.max(0.2, Math.min(2.5, 0.105 / Math.sqrt(energy))));
+  }
+  function envelope(player, value, seconds = 0) {
+    const g = envelopes.get(player);
+    if (!g) return;
+    const now = context.currentTime;
+    g.cancelScheduledValues(now);
+    if (seconds) {
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(value, now + seconds);
+    } else g.setValueAtTime(value, now);
+  }
+  function retire() {
+    clearTimeout(tailTimer);
+    tailTimer = null;
+    spare.pause();
+    envelope(spare, 0);
+    if (spare.src) {
+      URL.revokeObjectURL(spare.src);
+      spare.removeAttribute("src");
+      spare.load();
+    }
+  }
+  function stopMix() {
+    incoming = null;
+    if (tailTimer || spare.src) retire();
+    envelope(audio, 1);
+  }
+  function listen(player) {
+    player.addEventListener("pause", () => {
+      if (player === audio) stopMix();
+    });
+    player.addEventListener("seeking", () => {
+      if (player === audio) {
+        playingId = null;
+        stopMix();
+      }
+    });
+    player.addEventListener("play", wake);
+  }
+  listen(audio);
+  listen(spare);
+  async function mix() {
+    const left = audio.duration - audio.currentTime;
+    if (
+      !cross ||
+      !context ||
+      incoming ||
+      tailTimer ||
+      audio.loop ||
+      audio.paused ||
+      gesture ||
+      audio.seeking ||
+      failedAt === revision ||
+      !(left <= 4 && left > 0.4) ||
+      audio.duration < 6
+    )
+      return;
+    const next = tracks[targetIndex(1)];
+    if (!next || next === tracks[current]) return;
+    const job = (incoming = { next });
+    try {
+      const url = await desk.source(next.id);
+      if (incoming !== job) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      spare.src = url;
+      spare.volume = audio.volume;
+      spare.muted = audio.muted;
+      envelope(spare, 0);
+      await spare.play();
+      if (incoming !== job) return;
+      if (gesture || audio.loop || audio.paused || !desk.selected(next))
+        return stopMix();
+      job.ready = true;
+      choose(tracks.indexOf(next), true, 1);
+    } catch {
+      if (incoming === job) {
+        failedAt = revision;
+        stopMix();
+      }
+    }
+  }
+  desk.beforeTrack = (t) => {
+    playingId = null;
+    if (incoming?.ready && incoming.next === t) return;
+    stopMix();
+    energy = 0;
+    normalGain(1);
+  };
+  desk.promote = (t) => {
+    if (!incoming?.ready || incoming.next !== t) return false;
+    incoming = null;
+    const seconds = Math.max(
+      0.1,
+      Math.min(4, audio.duration - audio.currentTime),
+    );
+    audio.onended =
+      audio.ontimeupdate =
+      audio.onpause =
+      audio.onplay =
+      audio.onloadedmetadata =
+      audio.onvolumechange =
+        null;
+    [audio, spare] = [spare, audio];
+    envelope(spare, 0, seconds);
+    envelope(audio, 1, seconds);
+    tailTimer = setTimeout(retire, seconds * 1000 + 80);
+    bindAudio();
+    audio.onplay();
+    audio.ontimeupdate();
+    return true;
+  };
+  desk.tick = () => {
+    if (!sleepDue()) {
+      trackTime();
+      analyze();
+      void mix();
+    }
+  };
+
   // Attach only after an explicit user action. One source per media element,
   // shared across every track change. Zero gain in dB bypasses each filter.
   let context, filters, headroom;
@@ -85,7 +399,14 @@
     );
   }
   function wake() {
-    if (!enabled && !context) return;
+    if (
+      !enabled &&
+      !context &&
+      !normalize &&
+      !cross &&
+      body.dataset.bg !== "motion"
+    )
+      return;
     try {
       if (!context) {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -106,7 +427,14 @@
           .reduce((input, filter) => input.connect(filter), volume)
           .connect(ctx.destination);
         const source = audio.currentSrc;
-        ctx.createMediaElementSource(audio).connect(volume);
+        bus = ctx.createGain();
+        level = ctx.createGain();
+        meter = ctx.createAnalyser();
+        meter.fftSize = 2048;
+        samples = new Float32Array(meter.fftSize);
+        bus.connect(meter).connect(level).connect(volume);
+        attach(spare, ctx, bus);
+        attach(audio, ctx, bus);
         context = ctx;
         filters = nodes;
         headroom = volume;
@@ -133,7 +461,7 @@
   // Unlock a restored setting before the async IndexedDB lookup on iOS.
   document.addEventListener("click", wake, true);
   document.addEventListener("touchend", wake, { passive: true, capture: true });
-  audio.addEventListener("play", wake);
+  bg.addEventListener("change", wake);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !audio.paused) wake();
   });
@@ -192,4 +520,5 @@
     );
   }
   render();
+  sleepDue();
 })();
