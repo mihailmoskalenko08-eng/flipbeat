@@ -2,9 +2,9 @@ const $ = (id) => document.getElementById(id),
   body = document.body,
   audio = document.querySelector("audio"),
   panel = document.querySelector("dialog"),
-  art = $("art"),
   seek = $("seek"),
   vol = $("volume");
+let art = $("art");
 function icon(el, name) {
   const solid = {
     play: '<path d="M6 4Q6 2 8 3L21 11Q22.5 12 21 13L8 21Q6 22 6 20Z"/>',
@@ -49,6 +49,7 @@ function library(show) {
   button.querySelector("span").textContent = button.title;
   icon(button, show ? "arrow-left" : "library");
   if (show) tracks[current]?.row.scrollIntoView({ block: "nearest" });
+  else warmNeighbours();
 }
 $("library").onclick = () => library(!body.classList.contains("open"));
 function view(mode) {
@@ -209,6 +210,7 @@ async function load(mode, files) {
   } finally {
     busy = false;
     count();
+    warmNeighbours();
     if (pendingImports.length) void load("files", pendingImports.shift());
   }
 }
@@ -263,8 +265,10 @@ $("clear").onclick = async () => {
       audio.load();
       if (tracks.length) choose(0, false);
       else {
+        art.onload = tint;
+        art.onerror = null;
         art.src = "art.svg";
-        art.style.visibility = "";
+        prepared.clear();
         document.querySelector("h1").textContent = "Твоя музыка";
         $("artist").textContent = "Выбери музыку в библиотеке";
       }
@@ -323,7 +327,7 @@ function tint() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 20;
   const ctx = canvas.getContext("2d");
-  ctx.drawImage(art, 0, 0, 20, 20);
+  ctx.drawImage($("wash").lastElementChild, 0, 0, 20, 20);
   const data = ctx.getImageData(0, 0, 20, 20).data;
   let sums = [0, 0, 0],
     total = 0;
@@ -371,17 +375,54 @@ function targetIndex(d) {
     shuffle && n > 1 && d > 0 ? 1 + Math.floor(Math.random() * (n - 1)) : d;
   return (current + offset + n) % n;
 }
-async function readArt(track) {
-  const src = await desk.cover(track.id).catch(() => null);
-  if (!src) return track.sticker;
-  const image = new Image();
-  image.src = src;
-  try {
-    await image.decode();
-    return src;
-  } catch {
-    return track.sticker;
+// Cache only the two adjacent decoded cards, never the audio files.
+// A card leaves the cache when it goes on screen, so the same DOM node
+// can be dragged, promoted to #art and finally animated off the screen.
+const prepared = new Map();
+let warmTimer;
+function prepareCard(track) {
+  const card = new Image();
+  card.className = "cover";
+  card.alt = "";
+  card.draggable = false;
+  card.decoding = "async";
+  card.onerror = () => {
+    if (card.src !== track.sticker) card.src = track.sticker;
+  };
+  desk
+    .cover(track.id)
+    .then((src) => {
+      const url = src || track.sticker;
+      if (card.src !== url) card.src = url;
+      if (!card.isConnected) card.decode().catch(() => {});
+    })
+    .catch(() => {
+      card.src = track.sticker;
+    });
+  return card;
+}
+function warmNeighbours() {
+  if (!desk.source) return;
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => {
+    if (current < 0 || tracks.length < 2) return prepared.clear();
+    const adjacent = new Set([tracks[targetIndex(-1)]]);
+    if (!shuffle) adjacent.add(tracks[targetIndex(1)]);
+    adjacent.delete(tracks[current]);
+    for (const t of prepared.keys()) if (!adjacent.has(t)) prepared.delete(t);
+    for (const t of adjacent)
+      if (t && !prepared.has(t)) prepared.set(t, prepareCard(t));
+  }, 160);
+}
+function takeCard(track) {
+  const card = prepared.get(track) || prepareCard(track);
+  prepared.delete(track);
+  // A cold jump can use an existing library thumbnail while the cover loads.
+  if (!card.src) {
+    const thumb = track.row.querySelector("img");
+    card.src = thumb.naturalWidth ? thumb.src : track.sticker;
   }
+  return card;
 }
 function pose(axis, offset, size) {
   const angle = Math.max(-10, Math.min(10, (offset / size) * 11));
@@ -408,8 +449,9 @@ function stopGesture(returnHome = true) {
     });
   }
   art.style.transform = "";
+  if (returnHome) warmNeighbours();
 }
-function flyOut(dir, axis, g) {
+function flyOut(old, dir, axis, g) {
   const rect = sleeve.getBoundingClientRect();
   const edge =
     axis === "x"
@@ -422,11 +464,8 @@ function flyOut(dir, axis, g) {
   const distance = edge + rect.width * 0.2 + 60;
   const from = g?.offset || 0;
   const speed = Math.abs(g?.velocity || 0);
-  const old = art.cloneNode();
-  old.removeAttribute("id");
   old.setAttribute("aria-hidden", "true");
   old.style.zIndex = "2";
-  sleeve.append(old);
   const ms = Math.min(
     460,
     Math.max(185, (distance - Math.abs(from)) / (1.1 + speed * 0.55)),
@@ -439,28 +478,55 @@ function flyOut(dir, axis, g) {
     { duration: ms, easing: "cubic-bezier(.24,.18,.55,1)", fill: "forwards" },
   ).onfinish = () => old.remove();
 }
+function switchCard(t, dir, axis, swipe) {
+  const old = art;
+  const revealed = swipe?.preview;
+  const next = revealed || takeCard(t);
+  if (revealed) swipe.preview = null;
+  if (!revealed) sleeve.insertBefore(next, old);
+  old.getAnimations().forEach((a) => a.cancel());
+  old.onload = null;
+  old.removeAttribute("id");
+  stopGesture(false);
+  art = next;
+  art.id = "art";
+  art.alt = "Обложка";
+  art.style.transform = "";
+  const animate = dir && !reduced.matches && !body.classList.contains("open");
+  if (animate) {
+    flyOut(old, dir, axis, swipe);
+    art.animate(
+      [
+        { transform: "scale(" + (swipe?.scale || 0.87) + ")" },
+        { transform: "scale(1)" },
+      ],
+      { duration: revealed ? 220 : 330, easing: "cubic-bezier(.18,.72,.24,1)" },
+    );
+  } else old.remove();
+  let painted;
+  const paint = () => {
+    if (art !== next || !next.naturalWidth || painted === next.src) return;
+    painted = next.src;
+    tint();
+    desk.media?.(t, next.src);
+  };
+  next.onload = paint;
+  if (next.complete) paint();
+  warmNeighbours();
+}
 async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   const t = tracks[i];
   if (!t) return library(true);
   const version = ++revision;
-  const animate =
-    dir &&
-    !reduced.matches &&
-    i !== current &&
-    !body.classList.contains("open") &&
-    art.style.visibility !== "hidden";
-  const startScale = swipe?.scale || 0.87;
-  const ready = swipe?.ready || readArt(t);
-  if (animate) flyOut(dir, axis, swipe);
-  stopGesture(false);
-  art.getAnimations().forEach((a) => a.cancel());
-  art.style.visibility = "hidden";
+  if (i === current) dir = 0;
   tracks[current]?.row.classList.remove("active");
   current = i;
   t.row.classList.add("active");
   document.querySelector("h1").textContent = t.title;
   $("artist").textContent = t.artist;
   desk.playing?.(t);
+  // Start both animations before awaiting IndexedDB, even on a slow FLAC read.
+  switchCard(t, dir, axis, swipe);
   if (desk.source) {
     audio.pause();
     try {
@@ -481,22 +547,6 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
     }
   } else audio.src = t.src;
   if (start) resume();
-  const src = await ready;
-  if (version !== revision) return;
-  desk.media?.(t, src);
-  art.src = src;
-  art.style.visibility = "";
-  if (animate)
-    art.animate(
-      [
-        {
-          transform: "scale(" + startScale + ")",
-          opacity: swipe?.preview ? 1 : 0.55,
-        },
-        { transform: "scale(1)", opacity: 1 },
-      ],
-      { duration: 355, easing: "cubic-bezier(.18,.72,.24,1)" },
-    );
 }
 function step(d, axis) {
   if (!tracks.length) return library(true);
@@ -512,8 +562,10 @@ $("play").onclick = () =>
   current < 0 ? library(true) : audio.paused ? resume() : audio.pause();
 $("next").onclick = () => step(1);
 $("prev").onclick = () => step(-1);
-$("shuffle").onclick = () =>
-  (shuffle = $("shuffle").classList.toggle("active"));
+$("shuffle").onclick = () => {
+  shuffle = $("shuffle").classList.toggle("active");
+  warmNeighbours();
+};
 $("repeat").onclick = () =>
   (audio.loop = $("repeat").classList.toggle("active"));
 audio.onended = () => step(1);
@@ -551,7 +603,7 @@ sleeve.onpointerdown = (e) => {
     !e.isPrimary ||
     gesture ||
     tracks.length < 2 ||
-    art.style.visibility === "hidden"
+    current < 0
   )
     return;
   art.getAnimations().forEach((a) => a.cancel());
@@ -589,17 +641,8 @@ function moveCover(e) {
     g.dir = dir;
     g.index = targetIndex(dir);
     g.preview?.remove();
-    g.preview = null;
-    const pending = (g.ready = readArt(tracks[g.index]));
-    pending.then((src) => {
-      if (gesture !== g || g.ready !== pending) return;
-      const under = (g.preview = new Image());
-      under.src = src;
-      under.alt = "";
-      under.className = "cover";
-      under.style.transform = "scale(" + g.scale + ")";
-      sleeve.insertBefore(under, art);
-    });
+    g.preview = takeCard(tracks[g.index]);
+    sleeve.insertBefore(g.preview, art);
   }
   g.scale = 0.87 + 0.12 * Math.min(1, Math.abs(offset) / g.size);
   if (g.preview) g.preview.style.transform = "scale(" + g.scale + ")";
@@ -611,7 +654,7 @@ sleeve.onpointerup = (e) => {
   moveCover(e);
   const distance = Math.abs(g.offset);
   const flick = distance > 14 && g.velocity * Math.sign(g.offset) > 0.55;
-  if (flick || distance > Math.min(105, g.size * 0.22))
+  if (g.index !== current && (flick || distance > Math.min(105, g.size * 0.22)))
     choose(g.index, true, g.dir, g.axis, g);
   else stopGesture();
 };

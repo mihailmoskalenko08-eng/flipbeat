@@ -320,11 +320,20 @@
       tx.onabort = () => reject(tx.error);
     });
   }
+  let pendingAudio;
   function read(store, id) {
     return new Promise((resolve, reject) => {
+      // A second swipe supersedes any unfinished audio read. Keep artwork
+      // requests and imports independent, and release the large result promptly.
+      if (store === "audio" && pendingAudio?.readyState === "pending")
+        pendingAudio.transaction.abort();
       const r = db.transaction(store).objectStore(store).get(id);
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
+      if (store === "audio") pendingAudio = r;
+      r.onsuccess = r.onerror = () => {
+        if (pendingAudio === r) pendingAudio = null;
+        if (r.error) reject(r.error);
+        else resolve(r.result);
+      };
     });
   }
   async function source(id) {
