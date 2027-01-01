@@ -60,7 +60,7 @@ for (const name of [
   "rotate-ccw",
   "audio-lines",
   "moon",
-  "chart-column",
+  "user-round",
   "pencil",
   "blend",
   "audio-waveform",
