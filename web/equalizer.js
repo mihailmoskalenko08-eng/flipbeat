@@ -69,13 +69,14 @@
   const { sheet, option, line, info } = desk;
   panel.classList.add("settingsPanel");
   const bg = $("bg");
-  bg.add(new Option("Живой градиент", "motion"));
-  if (localStorage["fb-motion"] === "yes") {
-    bg.value = "motion";
+  bg.add(new Option("Живой · светлый", "motion"));
+  bg.add(new Option("Живой · мягкий", "soft"));
+  if (["yes", "motion", "soft"].includes(localStorage["fb-motion"])) {
+    bg.value = localStorage["fb-motion"] === "soft" ? "soft" : "motion";
     bg.onchange();
   }
   bg.addEventListener("change", () => {
-    localStorage["fb-motion"] = bg.value === "motion" ? "yes" : "no";
+    localStorage["fb-motion"] = bg.value;
     if (art.naturalWidth) tint();
   });
   function setting(id, title, name, handler) {
@@ -114,6 +115,7 @@
     localStorage["fb-cross"] = cross;
     toggle(crossState, cross);
     wake();
+    failedAt = -1;
     if (!cross) stopMix();
   });
   toggle(normState, normalize);
@@ -241,12 +243,7 @@
   let energy = 0,
     lastSample = 0;
   function analyze() {
-    if (
-      !context ||
-      audio.paused ||
-      (!normalize && body.dataset.bg !== "motion")
-    )
-      return;
+    if (!context || audio.paused || !normalize) return;
     const now = performance.now();
     if (now - lastSample < 160) return;
     lastSample = now;
@@ -254,8 +251,7 @@
     let sum = 0;
     for (const n of samples) sum += n * n;
     const rms = Math.sqrt(sum / samples.length);
-    if (body.dataset.bg === "motion")
-      $("back").style.setProperty("--pulse", Math.min(1, rms * 4));
+
     if (!normalize || rms < 0.006) return;
     energy = energy ? 0.88 * energy + 0.12 * rms * rms : rms * rms;
     normalGain(Math.max(0.2, Math.min(2.5, 0.105 / Math.sqrt(energy))));
@@ -266,7 +262,7 @@
     const now = context.currentTime;
     g.cancelScheduledValues(now);
     if (seconds) {
-      g.setValueAtTime(g.value, now);
+      g.setValueAtTime(value === 1 ? 0 : 1, now);
       g.linearRampToValueAtTime(value, now + seconds);
     } else g.setValueAtTime(value, now);
   }
@@ -286,6 +282,7 @@
     if (tailTimer || spare.src) retire();
     envelope(audio, 1);
   }
+  desk.cancelMix = stopMix;
   function listen(player) {
     player.addEventListener("pause", () => {
       if (player === audio) stopMix();
@@ -296,39 +293,64 @@
         stopMix();
       }
     });
+    player.addEventListener("seeked", () => {
+      if (player === audio) desk.updatePosition();
+    });
     player.addEventListener("play", wake);
   }
   listen(audio);
   listen(spare);
+  $("shuffle").addEventListener("click", stopMix);
+  $("repeat").addEventListener("click", stopMix);
+  // timeupdate cadence varies with the browser and rendering load.
+  setInterval(() => {
+    if (cross && !audio.paused && !document.hidden) void mix();
+  }, 150);
+
   async function mix() {
     const left = audio.duration - audio.currentTime;
     if (
       !cross ||
       !context ||
-      incoming ||
+      incoming?.starting ||
       tailTimer ||
       audio.loop ||
       audio.paused ||
+      scrub ||
       gesture ||
       audio.seeking ||
       failedAt === revision ||
-      !(left <= 4 && left > 0.4) ||
+      !(left <= 12 && left > 0.25) ||
       audio.duration < 6
     )
       return;
-    const next = tracks[targetIndex(1)];
+    // Read and buffer the next source well before the fade point. The second
+    // player stays paused until it is time to overlap the two songs.
+    const next = incoming?.next || tracks[targetIndex(1)];
     if (!next || next === tracks[current]) return;
-    const job = (incoming = { next });
+    const job = incoming || { next };
+    if (incoming?.loading) return;
     try {
-      const url = await desk.source(next.id);
-      if (incoming !== job) {
-        URL.revokeObjectURL(url);
-        return;
+      if (!incoming) {
+        incoming = job;
+        job.loading = true;
+        const url = await desk.source(next.id);
+        if (incoming !== job) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        envelope(spare, 0);
+        spare.preload = "auto";
+        spare.src = url;
+        spare.volume = audio.volume;
+        spare.muted = audio.muted;
+        spare.load();
+        job.loading = false;
       }
-      spare.src = url;
-      spare.volume = audio.volume;
-      spare.muted = audio.muted;
-      envelope(spare, 0);
+      if (audio.duration - audio.currentTime > 4 || gesture || scrub) return;
+      if (!desk.selected(next) || (!shuffle && next !== tracks[targetIndex(1)]))
+        return stopMix();
+      job.starting = true;
       await spare.play();
       if (incoming !== job) return;
       if (gesture || audio.loop || audio.paused || !desk.selected(next))
@@ -338,11 +360,13 @@
     } catch {
       if (incoming === job) {
         failedAt = revision;
+        crossState.textContent = "Недоступно";
         stopMix();
       }
     }
   }
   desk.beforeTrack = (t) => {
+    toggle(crossState, cross);
     playingId = null;
     if (incoming?.ready && incoming.next === t) return;
     stopMix();
@@ -399,14 +423,7 @@
     );
   }
   function wake() {
-    if (
-      !enabled &&
-      !context &&
-      !normalize &&
-      !cross &&
-      body.dataset.bg !== "motion"
-    )
-      return;
+    if (!enabled && !context && !normalize && !cross) return;
     try {
       if (!context) {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -458,10 +475,11 @@
       $("eqNote").textContent = "Этот браузер не поддерживает эквалайзер.";
     }
   }
+  desk.wakeAudio = wake;
   // Unlock a restored setting before the async IndexedDB lookup on iOS.
   document.addEventListener("click", wake, true);
   document.addEventListener("touchend", wake, { passive: true, capture: true });
-  bg.addEventListener("change", wake);
+
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !audio.paused) wake();
   });

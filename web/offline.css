@@ -351,39 +351,54 @@
   filter: blur(34px);
   transform: translateZ(0);
 }
-.offline #back::after {
+
+.offline:is([data-bg="motion"], [data-bg="soft"]) #back::after {
   content: "";
   position: absolute;
-  inset: -12%;
+  width: max(122vmax, 146vmin);
+  aspect-ratio: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   background:
-    radial-gradient(ellipse at 32% 35%, var(--tone), transparent 53%),
     radial-gradient(
-      ellipse at 80% 80%,
-      color-mix(in srgb, var(--tone), #7765f8),
-      transparent 46%
-    );
-  opacity: 0;
-  transition: opacity 0.35s;
+      circle at 32% 23%,
+      #292967 0%,
+      #292967 14%,
+      transparent 36%
+    ),
+    radial-gradient(
+      circle at 68% 77%,
+      #82212a 0%,
+      #82212a 15%,
+      transparent 36%
+    ),
+    #686577;
+  animation: spinBackground 18s linear infinite;
+  transition: opacity var(--fade);
 }
-.offline[data-bg="motion"] #back::after {
-  opacity: calc(0.34 + 0.22 * var(--pulse, 0));
-  animation: drift 14s ease-in-out infinite alternate;
+.offline[data-bg="soft"] #back::after {
+  background:
+    radial-gradient(circle at 35% 27%, #223875 0%, #223875 9%, transparent 45%),
+    radial-gradient(
+      circle at 65% 73%,
+      #733338 0%,
+      #733338 12%,
+      transparent 48%
+    ),
+    #191624;
 }
-.offline.open[data-bg="motion"] #back::after {
-  opacity: 0.18;
+.offline.open:is([data-bg="motion"], [data-bg="soft"]) #back::after {
+  opacity: 0.35;
 }
-@keyframes drift {
-  from {
-    transform: translate3d(-9%, -8%, 0) rotate(-12deg);
-  }
+@keyframes spinBackground {
   to {
-    transform: translate3d(11%, 10%, 0) rotate(19deg);
+    transform: translate(-50%, -50%) rotate(1turn);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .offline[data-bg="motion"] #back::after {
+  .offline:is([data-bg="motion"], [data-bg="soft"]) #back::after {
     animation: none;
-    opacity: 0.36;
   }
 }
 @media (max-width: 355px) {
@@ -420,4 +435,20 @@
   .offline .settingsPanel {
     padding: 12px 16px;
   }
+}
+.offline #seek {
+  touch-action: none;
+  height: 36px;
+  margin: -16px 0;
+  padding: 0;
+  background-size: 100% 4px;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.offline #seek::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+}
+.offline .settingsPanel #normalize {
+  margin-top: 22px;
 }
