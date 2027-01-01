@@ -186,35 +186,258 @@
   }
   const durationText = (n) =>
     Math.floor(n / 60) + " мин " + Math.floor(n % 60) + " с";
-  setting("statistics", "Статистика", "chart-column", () => {
+  const profile = document.createElement("div");
+  profile.hidden = true;
+  profile.setAttribute("role", "region");
+  profile.id = "home";
+  profile.setAttribute("aria-label", "Мой профиль");
+  profile.innerHTML = `
+    <section class="homeBar"><b>Flipbeat</b><button id="homeClose" data-i="arrow-left">К плееру</button><button id="homeSettings" aria-label="Настройки" data-i="sliders-horizontal"></button></section>
+    <div id="homeBody">
+    <section class="identity">
+      <img id="avatar" alt="" src="icon.png">
+      <b id="nick"></b><button id="editProfile" data-i="pencil" aria-label="Изменить профиль"></button>
+    </section>
+    <form id="profileForm" hidden>
+      <input id="nickname" placeholder="Твой ник" aria-label="Ник" maxlength="28" autocomplete="off">
+      <input id="photo" type="file" accept="image/*" hidden>
+      <section><button id="pickPhoto" type="button">Выбрать фото</button><button id="removePhoto" type="button">Убрать фото</button></section>
+      <section><button type="button" id="cancelProfile">Отмена</button><button id="saveProfile">Сохранить</button></section>
+      <p>Ник и фото хранятся только на этом устройстве.</p>
+    </form>
+    <div id="summary">
+      <div class="huge"><div id="listened"></div>в <em>музыке</em></div>
+      <div id="podium"></div>
+      <section class="rankTitle"><h2>Мой топ-3</h2><small id="distinct"></small></section>
+      <div id="ranked"></div>
+      <details id="artists"><summary><small>Чаще всего слушаю</small><b id="favoriteArtist"></b></summary><div id="topArtists"></div></details>
+    </div></div>
+    <section id="mini">
+      <button id="miniTrack"><img alt=""><span><b></b><small></small></span></button>
+      <button id="miniPlay" data-i="play" aria-label="Играть или приостановить"></button>
+      <button id="miniNext" data-i="skip-forward" aria-label="Следующий трек"></button>
+    </section>`;
+  body.append(profile);
+  profile.querySelectorAll("[data-i]").forEach((b) => icon(b, b.dataset.i));
+  const brand = document.querySelector("header strong");
+  brand.setAttribute("role", "button");
+  brand.tabIndex = 0;
+  brand.setAttribute("aria-label", "Открыть мой профиль");
+  const logo = brand.querySelector("img");
+  let person = JSON.parse(localStorage["fb-profile"] || "{}"),
+    draft;
+  function identity() {
+    $("nick").textContent = person.name || "Слушатель";
+    logo.src = $("avatar").src = person.photo || "icon.png";
+    logo.classList.toggle("customAvatar", !!person.photo);
+  }
+  identity();
+  function editing(on) {
+    $("profileForm").hidden = !on;
+    $("editProfile").hidden = $("summary").hidden = on;
+    $("nickname").value = person.name || "";
+    draft = person.photo;
+    $("photo").value = "";
+    identity();
+  }
+  $("editProfile").onclick = () => {
+    editing(true);
+    $("nickname").focus();
+  };
+  $("cancelProfile").onclick = () => editing(false);
+  $("pickPhoto").onclick = () => {
+    $("photo").value = "";
+    $("photo").click();
+  };
+  $("removePhoto").onclick = () => {
+    draft = null;
+    $("avatar").src = "icon.png";
+  };
+  $("photo").onchange = async () => {
+    const file = $("photo").files[0];
+    if (!file) return;
+    $("saveProfile").disabled = true;
+    try {
+      const img = await createImageBitmap(file);
+      const d = Math.min(img.width, img.height),
+        c = document.createElement("canvas");
+      c.width = c.height = 240;
+      c.getContext("2d").drawImage(
+        img,
+        (img.width - d) / 2,
+        (img.height - d) / 2,
+        d,
+        d,
+        0,
+        0,
+        240,
+        240,
+      );
+      img.close();
+      draft = c.toDataURL("image/jpeg", 0.86);
+      $("avatar").src = draft;
+    } catch {
+      alert("Не удалось открыть фото. Выбери другое изображение.");
+    } finally {
+      $("saveProfile").disabled = false;
+    }
+  };
+  $("profileForm").onsubmit = (e) => {
+    e.preventDefault();
+    const updated = { name: $("nickname").value.trim(), photo: draft };
+    try {
+      localStorage["fb-profile"] = JSON.stringify(updated);
+    } catch {
+      return alert("Не хватает места для сохранения профиля.");
+    }
+    person = updated;
+    editing(false);
+  };
+  function closeHome() {
+    profile.hidden = true;
+    document.querySelector("header").inert = $("layout").inert = false;
+    library(false);
+  }
+  $("homeClose").onclick = $("miniTrack").onclick = closeHome;
+  $("homeSettings").onclick = () => panel.showModal();
+  $("miniNext").onclick = () => step(1);
+  $("miniPlay").onclick = () => $("play").click();
+  profile.onkeydown = (e) => {
+    if (e.key === "Escape") closeHome();
+    if (e.key === " " && e.target.tagName === "BUTTON") e.stopPropagation();
+  };
+  let miniSong, miniPaused;
+  function paintMini() {
+    if (profile.hidden) return;
+    const t = tracks[current];
+    $("mini").hidden = !t;
+    if (!t) return;
+    if (t !== miniSong) {
+      miniSong = t;
+      const btn = $("miniTrack");
+      btn.querySelector("b").textContent = t.title;
+      btn.querySelector("small").textContent = t.artist;
+      const img = btn.querySelector("img");
+      img.src = t.sticker;
+      desk
+        .cover(t.id, true)
+        .then((url) => {
+          if (url && miniSong === t) img.src = url;
+        })
+        .catch(() => {});
+    }
+    if (miniPaused !== audio.paused) {
+      miniPaused = audio.paused;
+      icon($("miniPlay"), miniPaused ? "play" : "pause");
+    }
+    $("mini").style.setProperty(
+      "--amount",
+      ((audio.currentTime / audio.duration) * 100 || 0) + "%",
+    );
+  }
+  function span(n) {
+    return n < 3600
+      ? durationText(n)
+      : Math.floor(n / 3600) + " ч " + (Math.floor(n / 60) % 60) + " мин";
+  }
+  function trackWord(n) {
+    return n % 100 >= 11 && n % 100 <= 14
+      ? "треков"
+      : n % 10 === 1
+        ? "трек"
+        : n % 10 >= 2 && n % 10 <= 4
+          ? "трека"
+          : "треков";
+  }
+  function home() {
     panel.close();
-    sheet("Статистика");
+    editing(false);
+    saveStats();
     const songs = tracks
       .filter((t) => stats[t.id] > 0)
       .sort((a, b) => stats[b.id] - stats[a.id]);
     const artists = new Map();
     for (const t of songs)
       artists.set(t.artist, (artists.get(t.artist) || 0) + stats[t.id]);
-    line(
-      "Время прослушивания · " +
-        durationText(songs.reduce((s, t) => s + stats[t.id], 0)),
-    );
-    line("Разных треков · " + songs.length);
-    for (const [title, rows] of [
-      ["Исполнители", [...artists].sort((a, b) => b[1] - a[1])],
-      ["Треки", songs.map((t) => [t.title, stats[t.id]])],
-    ]) {
-      const h = document.createElement("h3");
-      h.textContent = title;
-      info.append(h);
-      if (!rows.length) line("Включи музыку, чтобы увидеть топ.");
-      rows
-        .slice(0, 5)
-        .forEach(([name, n], i) =>
-          line(i + 1 + ". " + name + " · " + durationText(n)),
-        );
+    const seconds = songs.reduce((s, t) => s + stats[t.id], 0);
+    $("listened").textContent = span(seconds);
+    $("distinct").textContent =
+      songs.length + " " + trackWord(songs.length) + " за всё время";
+    const cards = $("podium"),
+      list = $("ranked");
+    cards.replaceChildren();
+    list.replaceChildren();
+    cards.dataset.count = Math.min(songs.length, 3);
+    if (!songs.length) {
+      const empty = document.createElement("button");
+      empty.innerHTML = '<img src="icon.png" alt="">Открыть библиотеку';
+      empty.onclick = () => {
+        closeHome();
+        library(true);
+      };
+      cards.append(empty);
+      list.textContent =
+        "Здесь появятся треки, которые ты слушаешь дольше всего.";
     }
-  }).textContent = "›";
+    songs.slice(0, 3).forEach((t, i) => {
+      const card = document.createElement("button"),
+        row = document.createElement("button");
+      const img = new Image();
+      img.src = t.sticker;
+      img.alt = "";
+      card.append(img);
+      card.setAttribute("aria-label", "Включить " + t.title + " · " + t.artist);
+      desk
+        .cover(t.id)
+        .then((url) => {
+          if (url) img.src = url;
+        })
+        .catch(() => {});
+      row.innerHTML =
+        '<i></i><span><b></b><small></small></span><span data-i="play"></span>';
+      icon(row.lastChild, "play");
+      row.firstChild.textContent = "0" + (i + 1);
+      row.querySelector("b").textContent = t.title;
+      row.querySelector("small").textContent = t.artist;
+      row.title = span(stats[t.id]);
+      row.onclick = card.onclick = () => {
+        closeHome();
+        if (!desk.selected(t)) $("allSongs").click();
+        if (t === tracks[current]) resume();
+        else choose(tracks.indexOf(t), true);
+      };
+      cards.append(card);
+      list.append(row);
+    });
+    const best = [...artists].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    $("artists").hidden = !best.length;
+    $("artists").open = false;
+    $("favoriteArtist").textContent = best.length
+      ? best[0][0] + " · " + span(best[0][1])
+      : "";
+    $("topArtists").replaceChildren();
+    best.slice(1).forEach(([artist, n]) => {
+      const row = document.createElement("section");
+      row.innerHTML = "<b></b><small></small>";
+      row.firstChild.textContent = artist;
+      row.lastChild.textContent = span(n);
+      $("topArtists").append(row);
+    });
+    document.querySelector("header").inert = $("layout").inert = true;
+    profile.hidden = false;
+    $("homeBody").scrollTop = 0;
+    miniSong = null;
+    paintMini();
+  }
+  setting("profile", "Мой профиль", "user-round", home).textContent = "›";
+  brand.onclick = home;
+  brand.onkeydown = (e) => {
+    if (["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      home();
+    }
+  };
 
   // Two reusable media elements, independent fade envelopes, one shared EQ.
   let spare = new Audio(),
@@ -297,6 +520,8 @@
       if (player === audio) desk.updatePosition();
     });
     player.addEventListener("play", wake);
+    player.addEventListener("play", paintMini);
+    player.addEventListener("pause", paintMini);
   }
   listen(audio);
   listen(spare);
@@ -397,6 +622,7 @@
     return true;
   };
   desk.tick = () => {
+    paintMini();
     if (!sleepDue()) {
       trackTime();
       analyze();
