@@ -1474,17 +1474,37 @@ p {
   border-radius: 50%;
   background: white;
 }
-.offline header strong {
-  cursor: pointer;
+.mobile #profile {
+  width: 44px;
+  --size: 19px;
 }
-.customAvatar {
-  aspect-ratio: 1;
+#profile.hasPhoto::before {
+  display: none;
+}
+#profile img {
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   object-fit: cover;
+}
+@media (max-width: 374px) {
+  .mobile.offline #library {
+    min-width: 0;
+    padding: 0 6px 0 12px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 340px) {
+  .mobile.offline #library::before {
+    display: none;
+  }
 }
 #home {
   position: fixed;
   inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   z-index: 10;
   background: linear-gradient(170deg, #ced8b5, #f4f3e8 45%);
   color: #191e18;
@@ -1541,7 +1561,10 @@ p {
 }
 #home #homeBody {
   flex: 1;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   scrollbar-width: none;
   min-height: 0;
   padding: 7px 0 18px;
@@ -1567,7 +1590,7 @@ p {
 }
 #editProfile {
   --size: 17px;
-  margin-right: -8px;
+  margin-right: 0;
 }
 .huge {
   font-size: clamp(32px, min(12vw, 5.5dvh), 50px);
@@ -1585,7 +1608,7 @@ p {
 }
 #podium {
   position: relative;
-  height: clamp(166px, min(59vw, 26dvh), 280px);
+  height: min(66vw, max(166px, min(59vw, 26dvh)), 280px);
   max-width: 440px;
   margin: auto;
 }
@@ -1692,19 +1715,22 @@ p {
   color: #f7f8ef;
   border-radius: 18px;
   overflow: hidden;
-  padding: 8px 10px;
+  padding: 0;
   height: 62px;
+  touch-action: pan-y;
 }
 #home #mini small {
   color: #cfd8c9;
 }
 #miniTrack {
+  touch-action: pan-y;
+  height: 100%;
   flex: 1;
   justify-content: flex-start;
   gap: 12px;
   min-width: 0;
   text-align: left;
-  padding: 0;
+  padding: 0 15px 0 10px;
   font-size: 14px;
 }
 #miniTrack img {
@@ -1746,4 +1772,114 @@ p {
 }
 #profileForm p {
   color: #414736;
+}
+#homeBody > * {
+  min-width: 0;
+}
+#home #homeBody {
+  max-width: min(590px, 100%);
+  min-width: 0;
+}
+#home #miniTrack[data-dragging] {
+  transition: none;
+}
+#miniTrack > i {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  color: #bfeb63;
+}
+#miniTrack i i {
+  height: 16px;
+  width: 3px;
+  border-radius: 4px;
+  background: currentColor;
+  animation: meters 0.82s ease-in-out infinite alternate;
+}
+#miniTrack i i:nth-child(2) {
+  animation-delay: -0.6s;
+  height: 22px;
+}
+#miniTrack i i:nth-child(3) {
+  animation-delay: -0.3s;
+  height: 19px;
+}
+#miniTrack i i:nth-child(4) {
+  animation-delay: -0.8s;
+  height: 13px;
+}
+#miniTrack[data-paused="true"] i i {
+  animation: none;
+  height: 4px;
+  color: #c1c7b9;
+}
+@keyframes meters {
+  from {
+    transform: scaleY(0.23);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+#mini:after {
+  pointer-events: none;
+}
+#mascotStage {
+  height: 196px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  perspective: 520px;
+  overflow: clip;
+  margin-top: 14px;
+}
+#mascotStage:after {
+  content: "";
+  position: absolute;
+  bottom: 14px;
+  width: 110px;
+  height: 18px;
+  background: radial-gradient(ellipse, #18250935, transparent 70%);
+}
+#mascot {
+  width: 124px;
+  height: 126px;
+  transform-style: preserve-3d;
+  animation: spit 5.5s linear infinite;
+}
+#mascot div {
+  position: absolute;
+  inset: 0;
+}
+#mascot .edge {
+  color: color-mix(in srgb, currentColor 69%, black);
+}
+#mascot svg {
+  width: 100%;
+  height: 100%;
+}
+@keyframes spit {
+  from {
+    transform: rotateZ(-8deg) rotateY(0);
+  }
+  to {
+    transform: rotateZ(-8deg) rotateY(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #mascot,
+  #miniTrack i i {
+    animation: none;
+  }
+}
+#home #podium {
+  overflow: hidden;
+  overflow: clip;
+}
+#home #summary {
+  overflow-x: clip;
+}
+#home .identity {
+  overflow: hidden;
 }

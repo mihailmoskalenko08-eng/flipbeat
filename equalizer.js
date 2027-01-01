@@ -211,25 +211,33 @@
       <section class="rankTitle"><h2>Мой топ-3</h2><small id="distinct"></small></section>
       <div id="ranked"></div>
       <details id="artists"><summary><small>Чаще всего слушаю</small><b id="favoriteArtist"></b></summary><div id="topArtists"></div></details>
+      <div id="mascotStage" aria-hidden="true"><div id="mascot"></div></div>
     </div></div>
     <section id="mini">
-      <button id="miniTrack"><img alt=""><span><b></b><small></small></span></button>
-      <button id="miniPlay" data-i="play" aria-label="Играть или приостановить"></button>
-      <button id="miniNext" data-i="skip-forward" aria-label="Следующий трек"></button>
+      <button id="miniTrack" aria-description="Свайп влево — следующий трек, вправо — предыдущий"><img alt="" draggable="false"><span><b></b><small></small></span><i aria-hidden="true"><i></i><i></i><i></i><i></i></i></button>
     </section>`;
   body.append(profile);
   profile.querySelectorAll("[data-i]").forEach((b) => icon(b, b.dataset.i));
-  const brand = document.querySelector("header strong");
-  brand.setAttribute("role", "button");
-  brand.tabIndex = 0;
-  brand.setAttribute("aria-label", "Открыть мой профиль");
-  const logo = brand.querySelector("img");
+  const profileButton = document.createElement("button");
+  profileButton.id = "profile";
+  profileButton.dataset.i = "user-round";
+  profileButton.title = "Профиль";
+  profileButton.setAttribute("aria-label", "Профиль");
+  profileButton.setAttribute("aria-controls", "home");
+  profileButton.onclick = home;
+  $("settings").before(profileButton);
+  const portrait = new Image();
+  portrait.alt = "";
+  profileButton.append(portrait);
+  icon(profileButton, "user-round");
   let person = JSON.parse(localStorage["fb-profile"] || "{}"),
     draft;
   function identity() {
     $("nick").textContent = person.name || "Слушатель";
-    logo.src = $("avatar").src = person.photo || "icon.png";
-    logo.classList.toggle("customAvatar", !!person.photo);
+    $("avatar").src = person.photo || "icon.png";
+    portrait.hidden = !person.photo;
+    if (person.photo) portrait.src = person.photo;
+    profileButton.classList.toggle("hasPhoto", !!person.photo);
   }
   identity();
   function editing(on) {
@@ -294,14 +302,118 @@
     editing(false);
   };
   function closeHome() {
+    settleMini();
     profile.hidden = true;
     document.querySelector("header").inert = $("layout").inert = false;
     library(false);
   }
-  $("homeClose").onclick = $("miniTrack").onclick = closeHome;
+  $("homeClose").onclick = closeHome;
   $("homeSettings").onclick = () => panel.showModal();
-  $("miniNext").onclick = () => step(1);
-  $("miniPlay").onclick = () => $("play").click();
+  const mini = $("miniTrack");
+  let drag = null,
+    ignoreClick = false;
+  function settleMini() {
+    mini.style.transform = "";
+    mini.removeAttribute("data-dragging");
+    drag = null;
+  }
+  mini.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0 || drag) return;
+    ignoreClick = false;
+    mini.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+  };
+  mini.onpointermove = (e) => {
+    if (e.pointerId !== drag?.id) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 8) ignoreClick = true;
+    if (!drag.axis && ignoreClick)
+      drag.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    if (drag.axis === "x") {
+      mini.dataset.dragging = "true";
+      mini.style.transform =
+        "translateX(" + Math.max(-82, Math.min(82, dx * 0.55)) + "px)";
+    }
+  };
+  mini.onpointerup = (e) => {
+    if (e.pointerId !== drag?.id) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y,
+      dt = e.timeStamp - drag.t;
+    const swipe =
+      drag.axis !== "y" &&
+      Math.abs(dx) > Math.abs(dy) * 1.2 &&
+      Math.abs(dx) > (dt < 250 ? 27 : 46);
+    ignoreClick = ignoreClick || Math.hypot(dx, dy) > 8;
+    settleMini();
+    if (swipe && tracks.length > 1) {
+      const direction = dx < 0 ? 1 : -1;
+      step(direction);
+      paintMini();
+      if (!reduced.matches)
+        mini.animate(
+          [
+            { transform: "translateX(" + direction * 42 + "px)", opacity: 0.4 },
+            { transform: "none", opacity: 1 },
+          ],
+          { duration: 220, easing: "ease-out" },
+        );
+    }
+  };
+  mini.onlostpointercapture = mini.onpointercancel = (e) => {
+    if (e.pointerId === drag?.id) {
+      ignoreClick = true;
+      settleMini();
+    }
+  };
+  mini.onclick = (e) => {
+    if (ignoreClick && (e.detail || e.pointerType === "touch")) {
+      ignoreClick = false;
+      return;
+    }
+    $("play").click();
+  };
+  mini.onkeydown = (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      step(e.key === "ArrowLeft" ? -1 : 1);
+      paintMini();
+    }
+  };
+  const mascot = $("mascot");
+  // Reuse the exact cover character without its checkerboard backdrop.
+  desk.sticker().then((svg) => {
+    const content = svg
+      .slice(svg.indexOf('<path fill="#fbb416"'))
+      .replace("#fbb416", "currentColor");
+    const face =
+      '<svg viewBox="150 116 202 206" xmlns="http://www.w3.org/2000/svg">' +
+      content;
+    for (let depth = -6; depth <= 6; depth++) {
+      const layer = document.createElement("div");
+      layer.innerHTML = face;
+      const side = Math.abs(depth) < 6;
+      if (side) {
+        layer.querySelector("g").remove();
+        layer.querySelector("path").setAttribute("stroke", "currentColor");
+        layer.className = "edge";
+      }
+      layer.style.transform =
+        "translateZ(" +
+        depth +
+        "px)" +
+        (depth === -6 ? " rotateY(180deg)" : "");
+      mascot.append(layer);
+    }
+  });
+  function colorMascot() {
+    const options = palette.filter((c) => c !== localStorage["fb-mascot"]);
+    const color = options[Math.floor(Math.random() * options.length)];
+    mascot.style.color = color;
+    localStorage["fb-mascot"] = color;
+  }
   profile.onkeydown = (e) => {
     if (e.key === "Escape") closeHome();
     if (e.key === " " && e.target.tagName === "BUTTON") e.stopPropagation();
@@ -328,8 +440,16 @@
     }
     if (miniPaused !== audio.paused) {
       miniPaused = audio.paused;
-      icon($("miniPlay"), miniPaused ? "play" : "pause");
+      mini.dataset.paused = String(miniPaused);
     }
+    mini.setAttribute(
+      "aria-label",
+      (audio.paused ? "Продолжить" : "Пауза") +
+        " · " +
+        t.title +
+        " · " +
+        t.artist,
+    );
     $("mini").style.setProperty(
       "--amount",
       ((audio.currentTime / audio.duration) * 100 || 0) + "%",
@@ -424,21 +544,12 @@
       $("topArtists").append(row);
     });
     document.querySelector("header").inert = $("layout").inert = true;
+    colorMascot();
     profile.hidden = false;
     $("homeBody").scrollTop = 0;
     miniSong = null;
     paintMini();
   }
-  setting("profile", "Мой профиль", "user-round", home).textContent = "›";
-  brand.onclick = home;
-  brand.onkeydown = (e) => {
-    if (["Enter", " "].includes(e.key)) {
-      e.preventDefault();
-      e.stopPropagation();
-      home();
-    }
-  };
-
   // Two reusable media elements, independent fade envelopes, one shared EQ.
   let spare = new Audio(),
     bus,
