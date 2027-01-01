@@ -289,8 +289,7 @@ function fadeBackground() {
   const layer = document.createElement("canvas");
   const scale = Math.min(
     1,
-    (desk.source && body.dataset.bg !== "blur" ? 32 : 384) /
-      Math.max(art.naturalWidth, art.naturalHeight),
+    (desk.source ? 32 : 384) / Math.max(art.naturalWidth, art.naturalHeight),
   );
   layer.width = Math.max(1, Math.round(art.naturalWidth * scale));
   layer.height = Math.max(1, Math.round(art.naturalHeight * scale));
@@ -298,6 +297,35 @@ function fadeBackground() {
   ctx.fillStyle = "#111216";
   ctx.fillRect(0, 0, layer.width, layer.height);
   ctx.drawImage(art, 0, 0, layer.width, layer.height);
+  // Blur the tiny texture once instead of filtering the phone-sized layer
+  // on every frame of a swipe. Clamp the edges to avoid transparent borders.
+  if (desk.source && body.dataset.bg === "blur") {
+    const { width: w, height: h } = layer;
+    const pixels = ctx.getImageData(0, 0, w, h);
+    const data = pixels.data;
+    const tmp = new Uint8ClampedArray(data.length);
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = 4 * (y * w + x);
+          for (let c = 0; c < 3; c++)
+            tmp[i + c] =
+              (data[i + c - (x ? 4 : 0)] +
+                2 * data[i + c] +
+                data[i + c + (x < w - 1 ? 4 : 0)]) /
+              4;
+        }
+      for (let i = 0; i < data.length; i += 4)
+        for (let c = 0; c < 3; c++) {
+          data[i + c] =
+            (tmp[i + c - (i >= 4 * w ? 4 * w : 0)] +
+              2 * tmp[i + c] +
+              tmp[i + c + (i < data.length - 4 * w ? 4 * w : 0)]) /
+            4;
+        }
+    }
+    ctx.putImageData(pixels, 0, 0);
+  }
   if (
     !wash.childElementCount ||
     body.dataset.bg !== "blur" ||
@@ -464,9 +492,9 @@ function stopGesture(returnHome = true) {
   if (returnHome) warmNeighbours();
 }
 function flyOut(old, dir, axis, g) {
-  // Lift the outgoing image out of the container-query and clipping layers.
-  // Keep its decoded pixels and the exact drag angle until it clears the viewport.
-  const rect = sleeve.getBoundingClientRect();
+  // No reparenting or geometry reads at touch-up. Keep the same layer
+  // under the finger and continue its existing transform past the edge.
+  const rect = g?.rect || sleeve.getBoundingClientRect();
   const size = g?.size || rect.width;
   const edge =
     axis === "x"
@@ -476,32 +504,33 @@ function flyOut(old, dir, axis, g) {
       : dir > 0
         ? rect.bottom
         : innerHeight - rect.top;
-  const distance = edge + size * 0.23 + 60;
+  const distance = edge + size * 0.14 + 48;
   const from = g?.offset || 0;
-  const speed = Math.min(2, Math.abs(g?.velocity || 0));
-  old.setAttribute("aria-hidden", "true");
-  Object.assign(old.style, {
-    position: "fixed",
-    inset: "auto",
-    left: rect.left + "px",
-    top: rect.top + "px",
-    width: rect.width + "px",
-    height: rect.height + "px",
-    zIndex: "3",
-    transform: pose(axis, from, size),
-  });
-  body.append(old);
+  const speed = Math.max(0, -dir * (g?.velocity || 0));
+  const remaining = Math.max(0, distance - Math.abs(from));
   const ms = Math.max(
-    260,
-    Math.min(530, (distance - Math.abs(from)) / (1.06 + 0.35 * speed)),
+    245,
+    Math.min(510, remaining / (0.84 + 0.32 * Math.min(2, speed))),
   );
-  old.animate(
+  const slope = Math.min(
+    1.8,
+    Math.max(0.5, (speed * ms) / Math.max(1, remaining)),
+  );
+  old.setAttribute("aria-hidden", "true");
+  old.style.zIndex = "2";
+  const animation = old.animate(
     [
       { transform: pose(axis, from, size) },
       { transform: pose(axis, -dir * distance, size) },
     ],
-    { duration: ms, easing: "cubic-bezier(.32,.24,.62,.82)", fill: "forwards" },
-  ).onfinish = () => old.remove();
+    {
+      duration: ms,
+      easing: "cubic-bezier(.32," + 0.32 * slope + ",.65,1)",
+      fill: "forwards",
+    },
+  );
+  animation.onfinish = animation.oncancel = () => old.remove();
+  return animation;
 }
 function switchCard(t, dir, axis, swipe) {
   const old = art;
@@ -512,14 +541,20 @@ function switchCard(t, dir, axis, swipe) {
   old.getAnimations().forEach((a) => a.cancel());
   old.onload = null;
   old.removeAttribute("id");
-  stopGesture(false);
+  // Keep the dragged layer in place through the first frame of its flight.
+  if (swipe && gesture === swipe) {
+    gesture = null;
+    if (sleeve.hasPointerCapture(swipe.id))
+      sleeve.releasePointerCapture(swipe.id);
+  } else stopGesture(false);
   art = next;
   art.id = "art";
   art.alt = "Обложка";
   art.style.transform = "";
   const animate = dir && !reduced.matches && !body.classList.contains("open");
+  let flight;
   if (animate) {
-    flyOut(old, dir, axis, swipe);
+    flight = flyOut(old, dir, axis, swipe);
     art.animate(
       [
         { transform: "scale(" + (swipe?.scale || 0.87) + ")" },
@@ -532,8 +567,14 @@ function switchCard(t, dir, axis, swipe) {
   const paint = () => {
     if (art !== next || !next.naturalWidth || painted === next.src) return;
     painted = next.src;
-    tint();
-    desk.media?.(t, next.src);
+    const finish = () => {
+      if (art !== next || !next.naturalWidth || painted !== next.src) return;
+      tint();
+      desk.media?.(t, next.src);
+    };
+    // Canvas readback and media artwork decoding can block the swipe.
+    if (flight?.playState === "running") flight.finished.then(finish, () => {});
+    else finish();
   };
   next.onload = paint;
   if (next.complete) paint();
@@ -595,10 +636,15 @@ $("next").onclick = () => step(1);
 $("prev").onclick = () => step(-1);
 $("shuffle").onclick = () => {
   shuffle = $("shuffle").classList.toggle("active");
+  $("shuffle").setAttribute("aria-pressed", String(shuffle));
   warmNeighbours();
 };
-$("repeat").onclick = () =>
-  (audio.loop = $("repeat").classList.toggle("active"));
+for (const id of ["repeat", "shuffle"])
+  $(id).setAttribute("aria-pressed", "false");
+$("repeat").onclick = () => {
+  audio.loop = $("repeat").classList.toggle("active");
+  $("repeat").setAttribute("aria-pressed", String(audio.loop));
+};
 function fill(el) {
   el.style.setProperty("--pct", (el.value / (el.max || 100)) * 100 + "%");
 }
@@ -707,11 +753,13 @@ sleeve.onpointerdown = (e) => {
     return;
   art.getAnimations().forEach((a) => a.cancel());
   sleeve.setPointerCapture(e.pointerId);
+  const rect = sleeve.getBoundingClientRect();
   gesture = {
+    rect,
     id: e.pointerId,
     x: e.clientX,
     y: e.clientY,
-    size: sleeve.clientWidth,
+    size: rect.width,
     offset: 0,
     time: e.timeStamp,
     velocity: 0,
