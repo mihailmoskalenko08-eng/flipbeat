@@ -1,9 +1,9 @@
 const $ = (id) => document.getElementById(id),
   body = document.body,
-  audio = document.querySelector("audio"),
   panel = document.querySelector("dialog"),
   seek = $("seek"),
   vol = $("volume");
+let audio = document.querySelector("audio");
 let art = $("art");
 function icon(el, name) {
   const solid = {
@@ -289,7 +289,8 @@ function fadeBackground() {
   const layer = document.createElement("canvas");
   const scale = Math.min(
     1,
-    384 / Math.max(art.naturalWidth, art.naturalHeight),
+    (desk.source && body.dataset.bg !== "blur" ? 32 : 384) /
+      Math.max(art.naturalWidth, art.naturalHeight),
   );
   layer.width = Math.max(1, Math.round(art.naturalWidth * scale));
   layer.height = Math.max(1, Math.round(art.naturalHeight * scale));
@@ -412,6 +413,7 @@ function warmNeighbours() {
     for (const t of prepared.keys()) if (!adjacent.has(t)) prepared.delete(t);
     for (const t of adjacent)
       if (t && !prepared.has(t)) prepared.set(t, prepareCard(t));
+    desk.preload?.(!shuffle && tracks[targetIndex(1)]);
   }, 160);
 }
 function takeCard(track) {
@@ -518,6 +520,7 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   const t = tracks[i];
   if (!t) return library(true);
   const version = ++revision;
+  desk.beforeTrack?.(t);
   if (i === current) dir = 0;
   tracks[current]?.row.classList.remove("active");
   current = i;
@@ -528,6 +531,7 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
   // Start both animations before awaiting IndexedDB, even on a slow FLAC read.
   switchCard(t, dir, axis, swipe);
   if (desk.source) {
+    if (desk.promote?.(t)) return;
     audio.pause();
     try {
       const url = await desk.source(t.id);
@@ -546,7 +550,7 @@ async function choose(i, start, dir = 0, axis = direction(1, 0), swipe = null) {
       start = false;
     }
   } else audio.src = t.src;
-  if (start) resume();
+  if (start && !desk.sleepDue?.() && desk.sleepRevision !== version) resume();
 }
 function step(d, axis) {
   if (!tracks.length) return library(true);
@@ -568,21 +572,29 @@ $("shuffle").onclick = () => {
 };
 $("repeat").onclick = () =>
   (audio.loop = $("repeat").classList.toggle("active"));
-audio.onended = () => step(1);
-audio.onplay = () => icon($("play"), "pause");
-audio.onpause = () => icon($("play"), "play");
 function fill(el) {
   el.style.setProperty("--pct", (el.value / (el.max || 100)) * 100 + "%");
 }
-audio.ontimeupdate = audio.onloadedmetadata = () => {
-  if (tracks[current] && Number.isFinite(audio.duration))
-    tracks[current].row.lastChild.textContent = time(audio.duration);
-  seek.max = Number.isFinite(audio.duration) ? audio.duration : 1;
-  seek.value = audio.currentTime;
-  fill(seek);
-  $("duration").textContent = time(audio.duration);
-  $("elapsed").textContent = time(audio.currentTime);
-};
+function bindAudio() {
+  audio.onended = () => {
+    if (!desk.sleepDue?.()) step(1);
+  };
+  audio.onplay = () => icon($("play"), "pause");
+  audio.onpause = () => icon($("play"), "play");
+  audio.ontimeupdate = audio.onloadedmetadata = () => {
+    desk.tick?.();
+    if (tracks[current] && Number.isFinite(audio.duration))
+      tracks[current].row.lastChild.textContent = time(audio.duration);
+    seek.max = Number.isFinite(audio.duration) ? audio.duration : 1;
+    seek.value = audio.currentTime;
+    fill(seek);
+    $("duration").textContent = time(audio.duration);
+    $("elapsed").textContent = time(audio.currentTime);
+  };
+  audio.onvolumechange = () =>
+    icon($("mute"), audio.muted || !audio.volume ? "volume-x" : "volume-2");
+}
+bindAudio();
 seek.oninput = () => {
   if (Number.isFinite(audio.duration)) audio.currentTime = +seek.value;
 };
@@ -593,8 +605,6 @@ vol.oninput = () => {
   audio.muted = false;
   fill(vol);
 };
-audio.onvolumechange = () =>
-  icon($("mute"), audio.muted || !audio.volume ? "volume-x" : "volume-2");
 vol.oninput();
 $("mute").onclick = () => (audio.muted = !audio.muted);
 sleeve.onpointerdown = (e) => {

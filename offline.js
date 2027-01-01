@@ -249,6 +249,7 @@
     const t = tracks[current];
     if (!t) return;
     sheet(t.title);
+    option("Редактировать теги", () => editTrack(t), "pencil");
     option("В новый плейлист", () => newGroup(t), "plus");
     for (const g of groups) {
       const added = g.ids.includes(t.id);
@@ -336,21 +337,98 @@
       };
     });
   }
-  async function source(id) {
-    const bytes = await read("audio", id, true);
-    if (!bytes) throw Error("Missing audio");
-    return URL.createObjectURL(
-      new Blob([bytes], { type: records.get(id).type }),
-    );
+  let reader,
+    waiting,
+    token = 0,
+    ahead;
+  function readFile(id) {
+    const type = records.get(id).type;
+    if (reader === undefined) {
+      try {
+        reader = new Worker("./reader.js");
+        reader.onmessage = ({ data }) => {
+          if (data.token === token) {
+            waiting?.(data.file);
+            waiting = null;
+          }
+        };
+        reader.onerror = () => {
+          reader?.terminate();
+          reader = null;
+          waiting?.();
+          waiting = null;
+        };
+      } catch {
+        reader = null;
+      }
+    }
+    if (!reader)
+      return read("audio", id, true).then(
+        (bytes) => bytes && new Blob([bytes], { type }),
+      );
+    waiting?.();
+    return new Promise((resolve) => {
+      waiting = resolve;
+      reader.postMessage({ id, type, token: ++token });
+    });
   }
-  async function cover(id) {
+  function preload(t) {
+    if (
+      !t ||
+      t === tracks[current] ||
+      t.id === ahead?.id ||
+      waiting ||
+      pendingAudio ||
+      records.get(t.id).size > 64 * 1024 * 1024 ||
+      document.hidden
+    )
+      return;
+    ahead = { id: t.id, file: readFile(t.id) };
+  }
+  async function source(id) {
+    const cached = ahead?.id === id ? ahead.file : null;
+    ahead = null;
+    const request = cached || readFile(id);
+    const n = token;
+    let file = await request;
+    if (!file && n === token) {
+      const bytes = await read("audio", id, true);
+      if (bytes) file = new Blob([bytes], { type: records.get(id).type });
+    }
+    if (!file) throw Error("Missing audio");
+    return URL.createObjectURL(file);
+  }
+  async function preview(file, size) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+      const ratio = size / Math.max(bitmap.width, bitmap.height);
+      if (ratio >= 1) return file;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      canvas
+        .getContext("2d")
+        .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return await new Promise((resolve) =>
+        canvas.toBlob((b) => resolve(b || file), "image/jpeg", 0.91),
+      );
+    } catch {
+      return file;
+    } finally {
+      bitmap?.close();
+    }
+  }
+  async function cover(id, small = false) {
     const record = records.get(id);
     if (!record?.pictureType) return;
-    if (!record.url)
-      record.url = read("covers", id).then((bytes) =>
-        URL.createObjectURL(new Blob([bytes], { type: record.pictureType })),
-      );
-    return record.url;
+    const key = small ? "thumb" : "url";
+    if (!record[key])
+      record[key] = read("covers", id).then(async (bytes) => {
+        const file = new Blob([bytes], { type: record.pictureType });
+        return URL.createObjectURL(await preview(file, small ? 240 : 1080));
+      });
+    return record[key];
   }
   function add(record) {
     const { id, artist, title, duration, album, genre, created } = record;
@@ -367,13 +445,96 @@
 
   // Older libraries only saved artist and title. Update just the catalog,
   // never the audio, cached object URLs, artwork, or a deleted record.
-  function saveTags(id, tags) {
+  async function editTrack(t) {
+    sheet("Теги трека");
+    const fields = {};
+    for (const [key, title] of Object.entries({
+      title: "Название",
+      artist: "Исполнитель",
+      album: "Альбом",
+      genre: "Жанр",
+    })) {
+      const l = document.createElement("label");
+      l.textContent = title;
+      const input = (fields[key] = document.createElement("input"));
+      input.value = t[key] || "";
+      input.maxLength = 240;
+      l.append(input);
+      info.append(l);
+    }
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/*";
+    picker.hidden = true;
+    info.append(picker);
+    const pick = option("Выбрать обложку", () => picker.click(), "plus");
+    picker.onchange = () =>
+      (pick.textContent = picker.files[0]?.name || "Выбрать обложку");
+    line("Изменения сохраняются только в Flipbeat.");
+    const save = option(
+      "Сохранить",
+      async () => {
+        const tags = Object.fromEntries(
+          Object.entries(fields).map(([k, v]) => [k, v.value.trim()]),
+        );
+        if (!tags.title || !tags.artist)
+          return alert("Заполни название и исполнителя");
+        save.disabled = true;
+        try {
+          const img = picker.files[0];
+          let picture;
+          if (img) {
+            const check = await createImageBitmap(img);
+            check.close();
+            const file = await preview(img, 1080);
+            tags.pictureType = file.type;
+            picture = new Uint8Array(await file.arrayBuffer());
+          }
+          await saveTags(t.id, tags, picture);
+          Object.assign(t, tags);
+          const record = records.get(t.id);
+          Object.assign(record, tags);
+          t.row.querySelector("b").textContent = t.title;
+          t.row.title = t.title + " · " + t.artist;
+          if (img) {
+            for (const key of ["url", "thumb"]) {
+              record[key]?.then((url) => URL.revokeObjectURL(url));
+              delete record[key];
+            }
+            prepared.delete(t);
+            t.row.querySelector("img").src = await cover(t.id, true);
+          }
+          if (tracks[current] === t) {
+            document.querySelector("h1").textContent = t.title;
+            el("artist").textContent = t.artist;
+            if (img) switchCard(t, 0, "x", null);
+            else media(t, art.src);
+          }
+          reorder();
+          el("search").oninput();
+          info.close();
+        } catch {
+          save.disabled = false;
+          alert("Не удалось сохранить. Проверь обложку и свободное место.");
+        }
+      },
+      "check",
+    );
+    save.className = "saveTags";
+  }
+  function saveTags(id, tags, picture) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction("tracks", "readwrite");
+      const tx = db.transaction(
+        picture ? ["tracks", "covers"] : ["tracks"],
+        "readwrite",
+      );
       const store = tx.objectStore("tracks");
       const request = store.get(id);
       request.onsuccess = () => {
-        if (request.result) store.put({ ...request.result, ...tags }, id);
+        if (request.result) {
+          store.put({ ...request.result, ...tags }, id);
+          if (picture) tx.objectStore("covers").put(picture, id);
+        }
       };
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
@@ -394,7 +555,7 @@
         // Yield between reads and give imports and playback priority.
         do {
           await new Promise((r) => setTimeout(r, busy || gesture ? 150 : 35));
-        } while (busy || gesture || pendingAudio || document.hidden);
+        } while (busy || gesture || pendingAudio || waiting || document.hidden);
         if (!needsTags()) break;
         status("Читаю теги · " + (i + 1) + " из " + missing.length);
         try {
@@ -404,6 +565,7 @@
           const file = new Blob([bytes], { type: records.get(id).type });
           const { common } = await parseBlob(file, { skipCovers: true });
           const tags = libraryTags(common);
+          if (track.genre !== undefined) continue;
           await saveTags(id, tags);
           Object.assign(track, tags);
         } catch {
@@ -690,6 +852,10 @@
     }
   }
   window.desk = {
+    sheet,
+    option,
+    line,
+    info,
     mobile: true,
     command: () => {},
     selected,
@@ -704,6 +870,7 @@
     sticker: () => fetch("./art.svg").then((r) => r.text()),
     cover,
     source,
+    preload,
     async load(mode, files) {
       if (mode === "files") {
         await importFiles(files);
