@@ -388,24 +388,7 @@
     aif: "audio/aiff",
     aiff: "audio/aiff",
   };
-  function pick() {
-    return new Promise((resolve) => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.multiple = true;
-      input.accept =
-        "audio/*," +
-        Object.keys(extensions)
-          .map((k) => "." + k)
-          .join(",");
-      input.onchange = () => resolve([...input.files]);
-      input.oncancel = () => resolve([]);
-      input.click();
-    });
-  }
-  async function importFiles() {
-    const files = await pick();
-    if (!files.length) return;
+  async function importFiles(files) {
     navigator.storage?.persist?.().catch(() => {});
     library(true);
     change("all");
@@ -529,8 +512,8 @@
     sticker: () => fetch("./art.svg").then((r) => r.text()),
     cover,
     source,
-    async load(mode) {
-      if (mode === "files") return importFiles();
+    async load(mode, files) {
+      if (mode === "files") return importFiles(files);
       if (mode) return;
       change("all");
       setupMedia();
